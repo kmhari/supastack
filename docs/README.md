@@ -32,7 +32,7 @@ prebuilt, domain-agnostic image from the fork
   [SUPASTACK-PATCHES.md on the branch](https://github.com/kmhari/supabase/blob/supastack-studio/SUPASTACK-PATCHES.md)
   (policy: smallest possible diff).
 - Image build: [`infra/studio-platform/`](../infra/studio-platform/) —
-  placeholder apex baked at `next build`, substituted with `SUPASTACK_APEX`
+  placeholder apex baked at build time, substituted with `SUPASTACK_APEX`
   at container start.
 - Keeping the fork current: [`scripts/sync-studio-fork.sh`](../scripts/sync-studio-fork.sh)
   (fast-forwards fork `master` from upstream, rebases the patch branch).

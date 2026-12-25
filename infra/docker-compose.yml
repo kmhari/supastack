@@ -377,8 +377,9 @@ services:
     # Shared Supabase Studio — IS_PLATFORM=true, serves all projects at https://<apex>/.
     # Phase 2: prebuilt domain-agnostic image (infra/studio-platform/Dockerfile, built
     # from github.com/kmhari/supabase#supastack-studio). NEXT_PUBLIC_* are baked at
-    # `next build` with a PLACEHOLDER apex; the image entrypoint sed-substitutes the
-    # placeholder with SUPASTACK_APEX at first boot, then runs the standalone server.
+    # build time (Vite `define`) with a PLACEHOLDER apex; the image entrypoint
+    # sed-substitutes the placeholder with SUPASTACK_APEX at first boot, then runs
+    # the Nitro server.
     # Changing the apex therefore needs a RECREATE (up -d --force-recreate studio),
     # not a restart — the entrypoint refuses a mismatched restart by design.
     # Replaces the Phase-1 checkout + in-container build (node:22-alpine +

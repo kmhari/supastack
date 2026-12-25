@@ -106,13 +106,15 @@ the fork `github.com/kmhari/supabase` branch `supastack-studio` = upstream + sup
 Every deviation from upstream Studio source is documented (with reasoning) in
 **[SUPASTACK-PATCHES.md on the branch itself](https://github.com/kmhari/supabase/blob/supastack-studio/SUPASTACK-PATCHES.md)**
 — the policy is the smallest possible diff against upstream; adding a patch requires an entry
-there (currently 2 patches across 3 files: email-only sign-in flags + conditional hCaptcha).
+there (currently 2 patches across 4 files: email-only sign-in flags + conditional hCaptcha).
 
 **How it dodges the `NEXT_PUBLIC_*` baking problem**: platform mode requires absolute URLs
-inlined at `next build` (`csp.ts`/`_app.tsx` do `new URL(...)` — relative bases crash). The
+inlined at build time — Studio is TanStack Start (Vite + Nitro) since upstream dropped Next.js
+in 2026-11, and `vite.config.ts` still inlines every `NEXT_PUBLIC_*` via `define` (`csp.ts` and
+the router do `new URL(...)` — relative bases crash). The
 image bakes a placeholder host (`apex-placeholder.supastack.invalid`); the entrypoint
 sed-substitutes it with the runtime `SUPASTACK_APEX` across `/app` at **first boot**, then runs
-the standalone server. One image works for any domain → registry-publishable.
+the Nitro server. One image works for any domain → registry-publishable.
 
 - Healthcheck baked in: `/dashboard/api/get-utc-time` (upstream's `/api/platform/profile`
   404s "Endpoint not supported on hosted" in `IS_PLATFORM=true` builds — `proxy.ts` gates all

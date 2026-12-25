@@ -8,12 +8,14 @@
 #   turbo — `pnpm dlx turbo@<v> prune`, kept equal to upstream's Dockerfile.
 #
 # Two deliberate changes from upstream:
-#   1. The four platform NEXT_PUBLIC_* vars are baked at `next build` time with a
-#      PLACEHOLDER host (apex-placeholder.supastack.invalid). NEXT_PUBLIC_* values
-#      are string-inlined into the JS bundles by Next.js — they cannot be read at
-#      runtime — so a placeholder is the only way to keep one image domain-agnostic.
+#   1. The four platform NEXT_PUBLIC_* vars are baked at build time with a
+#      PLACEHOLDER host (apex-placeholder.supastack.invalid). Studio is TanStack
+#      Start (Vite + Nitro) since upstream dropped Next.js (2026-11); its
+#      vite.config.ts still string-inlines every NEXT_PUBLIC_* into the bundles
+#      via `define` — they cannot be read at runtime — so a placeholder is the
+#      only way to keep one image domain-agnostic.
 #   2. A custom entrypoint rewrites the placeholder to the real runtime
-#      SUPASTACK_APEX across /app before starting the standalone server.
+#      SUPASTACK_APEX across /app before starting the Nitro server.
 #
 # BUILD — canonical source is the supastack fork of the supabase monorepo:
 #   repo:   https://github.com/kmhari/supabase
@@ -35,7 +37,7 @@
 # RUN:
 #   docker run -e SUPASTACK_APEX=<apex> -p 3000:3000 supastack/studio-platform:<tag>
 
-FROM node:22-slim AS base
+FROM node:26-slim AS base
 ENV PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
 
@@ -48,14 +50,14 @@ RUN apt-get update -qq && \
   rm -rf /var/lib/apt/lists/* && \
   update-ca-certificates
 
-RUN npm install -g pnpm@11.13.1
+RUN npm install -g pnpm@12.21.0
 
 WORKDIR /app
 
 # Prune to the studio workspace (same as upstream)
 FROM base AS turbo
 COPY . .
-RUN pnpm dlx turbo@2.9.14 prune studio --docker
+RUN pnpm dlx turbo@2.11.10 prune studio --docker
 
 FROM base AS deps
 COPY --from=turbo /app/out/json ./
@@ -63,39 +65,70 @@ COPY --from=turbo /app/out/pnpm-lock.yaml ./
 COPY ./patches/ ./patches
 RUN pnpm install --frozen-lockfile
 
-# Compile Next.js with the placeholder apex baked in.
-#
-# Upstream split this stage into `build-next` / `build-tanstack`, selected by
-# `ARG STUDIO_FRAMEWORK`, each assembling its runtime tree at /srv for a single
-# `COPY --from=build /srv ./`. We build only the Next variant, and our three
-# COPY lines below already produce exactly the tree `build-next` assembles, so
-# adopting the indirection would buy nothing. Revisit if supastack ever wants
-# the TanStack runtime — that one is not a re-layout, it is a different server
-# (`scripts/serve.js`) with an externalised dependency tree.
+# Compile TanStack Start (Vite + Nitro) with the placeholder apex baked in.
 FROM deps AS builder
 COPY --from=turbo /app/out/full ./
 
 ARG APEX_PLACEHOLDER=apex-placeholder.supastack.invalid
-# csp.ts / _app.tsx do `new URL(...)` on these — they MUST be absolute URLs, which
-# is exactly why a relative base cannot work and substitution is required.
+# csp.ts and the router do `new URL(...)` on these — they MUST be absolute URLs,
+# which is exactly why a relative base cannot work and substitution is required.
+# NEXT_PUBLIC_BASE_PATH sets both Vite `base` and the router basepath.
 ENV NEXT_PUBLIC_IS_PLATFORM=true
 ENV NEXT_PUBLIC_API_URL=https://api.${APEX_PLACEHOLDER}
 ENV NEXT_PUBLIC_GOTRUE_URL=https://${APEX_PLACEHOLDER}/auth/v1
 ENV NEXT_PUBLIC_BASE_PATH=/dashboard
-ENV NEXT_TELEMETRY_DISABLED=1
 
-RUN NODE_OPTIONS=--max-old-space-size=14336 pnpm --filter studio exec next build
+RUN NODE_OPTIONS=--max-old-space-size=4096 pnpm --filter studio run build
 
-# Final image: standalone server + static assets + substitution entrypoint
+# Assemble the runtime tree at /srv, as upstream does: Nitro's node-server output
+# is self-contained (`.output/server` bundles the traced dependencies,
+# `.output/public` the client assets), so no node_modules install is needed.
+# Unlike upstream we ship NO `.env` — the dockerignore drops it from the context
+# (it carries upstream's hCaptcha site key and Cloud URLs) — so our server.js
+# (below) never loads one; package.json is copied so it runs as ESM.
+RUN mkdir -p /srv/apps/studio && \
+  cp -a apps/studio/.output /srv/apps/studio/.output && \
+  cp apps/studio/package.json /srv/apps/studio/
+
+# Final image: Nitro server + client assets + substitution entrypoint
 FROM base AS production
-COPY --from=builder /app/apps/studio/public ./apps/studio/public
-COPY --from=builder /app/apps/studio/.next/standalone ./
-COPY --from=builder /app/apps/studio/.next/static ./apps/studio/.next/static
+COPY --from=builder /srv ./
+
+# Vite writes every asset URL under NEXT_PUBLIC_BASE_PATH, but Nitro's
+# node-server serves `.output/public` from the ROOT. Upstream closes that gap at
+# Vercel's edge (scripts/vercel-spa-routes.ts rewrites `<base>/<static entry>` to
+# the root); nothing does it for a plain Node server, so every CSS/JS request
+# 404s and the dashboard renders unstyled. Same rule here, in front of Nitro:
+# a top-level file matches exactly, a top-level directory only with a path
+# under it — so a page that shares a directory's name still reaches the router.
+COPY <<'EOF' /app/apps/studio/server.js
+import { readdirSync } from 'node:fs'
+import { Server } from 'node:http'
+
+const BASE = '/dashboard'
+const entries = new Map(
+  readdirSync(new URL('./.output/public', import.meta.url), { withFileTypes: true }).map((e) => [
+    e.name,
+    e.isDirectory(),
+  ])
+)
+const emit = Server.prototype.emit
+Server.prototype.emit = function (type, req, ...rest) {
+  if (type === 'request' && req.url.startsWith(`${BASE}/`)) {
+    const path = req.url.slice(BASE.length)
+    const [, name, under] = path.match(/^\/([^/?]+)(\/[^?])?/) ?? []
+    if (entries.get(name) === Boolean(under)) req.url = path
+  }
+  return emit.call(this, type, req, ...rest)
+}
+
+await import('./.output/server/index.mjs')
+EOF
 
 COPY <<'EOF' /usr/local/bin/studio-platform-entrypoint.sh
 #!/bin/sh
 # Rewrite the build-time placeholder apex to the runtime SUPASTACK_APEX, once per
-# container. NEXT_PUBLIC_* inlines are literal strings in the bundles, so a plain
+# container. NEXT_PUBLIC_* defines are literal strings in the bundles, so a plain
 # textual substitution is sufficient (the token's dots/hyphens survive URL-encoding,
 # so encoded occurrences are caught too).
 set -eu
@@ -115,6 +148,18 @@ else
   grep -rl --binary-files=without-match "$PLACEHOLDER" /app | while read -r f; do
     sed -i "s/$PLACEHOLDER/$SUPASTACK_APEX/g" "$f"
   done
+  # The substitution changes file lengths, and Nitro sends Content-Length from the
+  # sizes it recorded at build: a stale size cuts the file short in the browser
+  # and the page never hydrates. Re-read every size from disk.
+  node -e '
+    const fs = require("fs"), dir = "/app/apps/studio/.output/server/", f = dir + "index.mjs"
+    let n = 0
+    const out = fs.readFileSync(f, "utf8").replace(
+      /("size":\s*)\d+(,\s*"path":\s*"(\.\.\/public\/[^"]+)")/g,
+      (_, a, b, rel) => (n++, a + fs.statSync(dir + rel).size + b))
+    if (!n) throw new Error("no asset sizes found in " + f)
+    fs.writeFileSync(f, out)
+  '
   printf '%s' "$SUPASTACK_APEX" > "$MARKER"
   if grep -rq --binary-files=without-match "$PLACEHOLDER" /app; then
     echo "FATAL: placeholder still present after substitution" >&2
@@ -134,7 +179,7 @@ EOF
 RUN chmod +x /usr/local/bin/studio-platform-entrypoint.sh
 
 ENV NODE_ENV=production
-ENV HOSTNAME=0.0.0.0
+ENV HOST=0.0.0.0
 ENV PORT=3000
 EXPOSE 3000
 # NOT upstream's /api/platform/profile: local stub routes answer 404
