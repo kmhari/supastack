@@ -106,7 +106,7 @@ the fork `github.com/kmhari/supabase` branch `supastack-studio` = upstream + sup
 Every deviation from upstream Studio source is documented (with reasoning) in
 **[SUPASTACK-PATCHES.md on the branch itself](https://github.com/kmhari/supabase/blob/supastack-studio/SUPASTACK-PATCHES.md)**
 — the policy is the smallest possible diff against upstream; adding a patch requires an entry
-there (currently 2 patches across 4 files: email-only sign-in flags + conditional hCaptcha).
+there (currently 2 patches across 9 files: email-only sign-in flags + conditional hCaptcha).
 
 **How it dodges the `NEXT_PUBLIC_*` baking problem**: platform mode requires absolute URLs
 inlined at build time — Studio is TanStack Start (Vite + Nitro) since upstream dropped Next.js
