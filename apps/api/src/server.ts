@@ -314,7 +314,22 @@ export async function buildApp(): Promise<FastifyInstance> {
   app.get<RefP>('/v1/projects/:ref/branches', async (_req, reply) => reply.send([]));
   app.get<RefP>('/v1/projects/:ref/read-replicas', async (_req, reply) => reply.send([]));
   app.get<RefP>('/v1/projects/:ref/upgrade/eligibility', async (_req, reply) =>
-    reply.send({ eligible: false, current_app_version: 'supabase-postgres-15.0.0.55' }),
+    // Every field upstream marks required: Studio's Settings > General reads
+    // `validation_errors.length` whenever `eligible` is false.
+    reply.send({
+      eligible: false,
+      current_app_version: 'supabase-postgres-15.0.0.55',
+      current_app_version_release_channel: 'ga',
+      latest_app_version: 'supabase-postgres-15.0.0.55',
+      target_upgrade_versions: [],
+      duration_estimate_hours: 0,
+      legacy_auth_custom_roles: [],
+      objects_to_be_dropped: [],
+      unsupported_extensions: [],
+      user_defined_objects_in_internal_schemas: [],
+      validation_errors: [],
+      warnings: [],
+    }),
   );
   // /legacy is the older Studio path for the same anon+service_role keys
   // JIT DB access — Studio does `data.items` on this response
@@ -329,18 +344,28 @@ export async function buildApp(): Promise<FastifyInstance> {
     const row = await getProjectByRef(user.id, req.params.ref);
     if (!row) return reply.status(404).send({ error: 'Project not found' });
     const secrets = decryptJson(row.encryptedSecrets, loadMasterKey()) as { jwtSecret: string };
-    return reply.send([{ algorithm: 'HS256', status: 'active', secret: secrets.jwtSecret }]);
+    // Upstream's `SigningKeyResponse`: ONE key object, not a list. `secret` is
+    // our addition and stays.
+    return reply.send({
+      id: row.ref,
+      algorithm: 'HS256',
+      status: 'in_use',
+      public_jwk: null,
+      created_at: row.createdAt.toISOString(),
+      updated_at: row.updatedAt.toISOString(),
+      secret: secrets.jwtSecret,
+    });
   });
 
+  // Upstream's `LegacyApiKeysResponse`: whether the legacy anon/service_role
+  // keys are switched on. Ours always are; the keys themselves are served by
+  // /v1/projects/:ref/api-keys.
   app.get<RefP>('/v1/projects/:ref/api-keys/legacy', async (req, reply) => {
     const user = app.requireAuth(req);
     const { getProjectByRef } = await import('./services/project-store.js');
-    const { decryptJson, loadMasterKey } = await import('@supastack/crypto');
-    const { instanceApiKeys } = await import('./services/mgmt-api-mapping.js');
     const row = await getProjectByRef(user.id, req.params.ref);
     if (!row) return reply.status(404).send({ error: 'Project not found' });
-    const secrets = decryptJson(row.encryptedSecrets, loadMasterKey());
-    return reply.send(instanceApiKeys(secrets as Parameters<typeof instanceApiKeys>[0]));
+    return reply.send({ enabled: true });
   });
 
   // JWT signing keys — return the jwtSecret as the active HS256 signing key
@@ -358,11 +383,15 @@ export async function buildApp(): Promise<FastifyInstance> {
   app.get<RefP>('/v1/projects/:ref/upgrade/status', async (_req, reply) =>
     reply.send({ status: 'ready' }),
   );
-  app.get<RefP & { Querystring: { services?: string } }>(
+  app.get<RefP & { Querystring: { services?: string | string[] } }>(
     '/v1/projects/:ref/health',
     async (req, reply) => {
+      // Upstream declares `services` as an array: accept `?services=a&services=b`
+      // as well as the comma form Studio sends.
       const services = req.query.services
-        ? req.query.services
+        ? [req.query.services]
+            .flat()
+            .join(',')
             .split(',')
             .map((s) => s.trim())
             .filter(Boolean)

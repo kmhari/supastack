@@ -2,7 +2,8 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { INSTANCE_COMPOSE_FILE } from './dockerode.js';
-import { renderEnvFile } from './env-writer.js';
+import { HONORED_SHORT_TO_FINAL } from './config-final-names.js';
+import { renderEnvFile, renderOperatorEnv } from './env-writer.js';
 
 /**
  * Inputs accepted by the per-instance .env generator. Every value is typed
@@ -286,6 +287,29 @@ export function renderVectorConfig(content: string, ref: string): string {
 }
 
 /**
+ * Seed `.env.operator` for a new project from the `.env` just rendered.
+ *
+ * Feature 124 moved the free-text auth fields out of the compose `environment:`
+ * block into this raw file, but only a config save wrote it — a fresh project
+ * booted GoTrue without GOTRUE_SITE_URL and crash-looped. A final name the
+ * template no longer sets is one this file owes, so the list is derived, not
+ * kept by hand. Empty values are omitted by renderOperatorEnv (absent ≠ empty).
+ */
+export function renderSeedOperatorEnv(env: string, compose: string): string {
+  // `.env` came from renderEnvFile: one unquoted KEY=value per line.
+  const values = new Map(
+    env
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]),
+  );
+  const owed = Object.entries(HONORED_SHORT_TO_FINAL).filter(
+    ([, final]) => !new RegExp(`^\\s+${final}:`, 'm').test(compose),
+  );
+  return renderOperatorEnv(Object.fromEntries(owed.map(([k, final]) => [final, values.get(k)])));
+}
+
+/**
  * Write the per-instance compose stack to disk and run `docker compose config -q`
  * to verify it parses. Returns the resolved instance directory.
  */
@@ -298,6 +322,12 @@ export async function writeInstanceStack(inputs: ComposeTemplateInputs): Promise
 
   // Write the rendered .env (mode 0600 — secrets at rest on disk).
   await fs.writeFile(path.join(inputs.outDir, '.env'), env, { mode: 0o600 });
+  const compose = await fs.readFile(path.join(inputs.outDir, INSTANCE_COMPOSE_FILE), 'utf8');
+  await fs.writeFile(
+    path.join(inputs.outDir, '.env.operator'),
+    renderSeedOperatorEnv(env, compose),
+    { mode: 0o600 },
+  );
 
   // Rewrite vector.yml for supastack container naming (vanilla matches supabase-*).
   const vectorPath = path.join(inputs.outDir, 'volumes', 'logs', 'vector.yml');

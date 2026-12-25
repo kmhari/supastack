@@ -60,6 +60,26 @@ describe('UpdatePostgresConfigBodySchema', () => {
     expect(result.success).toBe(false);
   });
 
+  it('accepts the four keys upstream added in 2026-12', () => {
+    const body = {
+      autovacuum_max_workers: 5,
+      autovacuum_work_mem: '64MB',
+      'pg_net.batch_size': 500,
+      'pg_stat_statements.max': 10000,
+    };
+    expect(UpdatePostgresConfigBodySchema.parse(body)).toEqual(body);
+    for (const name of Object.keys(body)) expect(POSTGRES_CONFIG_PARAM_NAMES).toContain(name);
+  });
+
+  it('rejects a non-integer for an extension GUC', () => {
+    expect(UpdatePostgresConfigBodySchema.safeParse({ 'pg_net.batch_size': '500' }).success).toBe(
+      false,
+    );
+    expect(
+      UpdatePostgresConfigBodySchema.safeParse({ 'pg_stat_statements.max': 1.5 }).success,
+    ).toBe(false);
+  });
+
   it('accepts restart_database boolean', () => {
     const result = UpdatePostgresConfigBodySchema.parse({ restart_database: true });
     expect(result.restart_database).toBe(true);
@@ -118,13 +138,15 @@ describe('POSTGRES_CONFIG_PARAM_NAMES', () => {
     expect(POSTGRES_CONFIG_PARAM_NAMES).not.toContain('restart_database');
   });
 
-  it('includes the 25 expected parameters', () => {
-    expect(POSTGRES_CONFIG_PARAM_NAMES).toHaveLength(25);
+  it('includes the 29 expected parameters', () => {
+    expect(POSTGRES_CONFIG_PARAM_NAMES).toHaveLength(29);
   });
 
-  it('all param names are lowercase with underscores only', () => {
+  // The name is interpolated into `ALTER SYSTEM SET <name>`, so the shape is a
+  // safety property: plain identifiers, with one dot for an extension GUC.
+  it('all param names are lowercase identifiers, at most one dot', () => {
     for (const name of POSTGRES_CONFIG_PARAM_NAMES) {
-      expect(name).toMatch(/^[a-z_]+$/);
+      expect(name).toMatch(/^[a-z_]+(\.[a-z_]+)?$/);
     }
   });
 

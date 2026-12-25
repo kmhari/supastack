@@ -131,7 +131,8 @@ describe('GET /projects/:ref/database/migrations', () => {
     });
 
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toMatchObject({ migrations: [{ version: '20240101000000' }] });
+    // upstream's V1ListMigrationsResponse is the bare list, not { migrations }
+    expect(res.json()).toEqual([{ version: '20240101000000', name: 'init' }]);
   });
 
   it('404 — project not found', async () => {

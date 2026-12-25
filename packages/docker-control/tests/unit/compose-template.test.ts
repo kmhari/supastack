@@ -12,14 +12,16 @@
  * it through the public entry point so a reader of this file sees the claim.
  */
 import { describe, expect, test, beforeAll } from 'vitest';
-import { mkdtemp, writeFile, readFile, rm, access } from 'node:fs/promises';
+import { mkdtemp, writeFile, readFile, rm, access, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
   renderInstanceEnv,
+  renderSeedOperatorEnv,
   writeInstanceStack,
   type ComposeTemplateInputs,
 } from '../../src/compose-template.js';
+import { HONORED_SHORT_TO_FINAL } from '../../src/config-final-names.js';
 import { GOLDEN_CASES, GOLDEN_DIR } from '../fixtures/env-golden/corpus.js';
 import { assertNoSecretInMessage, captureThrow, parseEnvBack } from '../helpers/env-assert.js';
 
@@ -161,6 +163,75 @@ describe('writer 1 — rejection creates nothing on disk (FR-003 / C4)', () => {
     ).rejects.toThrow();
 
     await expect(access(outDir)).rejects.toThrow();
+    await rm(parent, { recursive: true });
+  });
+});
+
+// A fresh project must boot. GoTrue exits on a missing GOTRUE_SITE_URL, and
+// since feature 124 the template no longer sets it in `environment:` — the seed
+// file is the only thing that delivers it before the first config save.
+describe('operator env seed at provision', () => {
+  const REAL_TEMPLATE = path.resolve(__dirname, '../../../../infra/supabase-template');
+  const realCompose = () => readFile(path.join(REAL_TEMPLATE, 'docker-compose.yml'), 'utf8');
+  const seedFor = async (overrides: Partial<ComposeTemplateInputs> = {}) =>
+    renderSeedOperatorEnv(
+      await renderInstanceEnv(inputs({ templateDir: REAL_TEMPLATE, ...overrides })),
+      await realCompose(),
+    );
+
+  test('happy: carries the site url and the create-time SMTP settings', async () => {
+    const seed = await seedFor({ smtp: smtp() });
+    expect(seed).toMatch(
+      /^GOTRUE_SITE_URL=https:\/\/abcdefghij0123456789\.supastack\.example\.com$/m,
+    );
+    expect(seed).toMatch(/^GOTRUE_SMTP_HOST=smtp\.mailgun\.org$/m);
+    expect(seed).toMatch(/^GOTRUE_SMTP_PORT=587$/m);
+    expect(seed).toMatch(/^GOTRUE_SMTP_PASS=MailgunPassw0rd$/m);
+  });
+
+  test('happy: every honored key reaches GoTrue by exactly one path', async () => {
+    // Closed world: a key neither set in the template nor seeded is the bug
+    // this guards against, whichever key it is.
+    const compose = await realCompose();
+    const env = parseEnvBack(await renderInstanceEnv(inputs({ templateDir: REAL_TEMPLATE }))).map;
+    const seed = await seedFor();
+    for (const [short, final] of Object.entries(HONORED_SHORT_TO_FINAL)) {
+      const inTemplate = new RegExp(`^\\s+${final}:`, 'm').test(compose);
+      const inSeed = new RegExp(`^${final}=`, 'm').test(seed);
+      const hasValue = (env[short] ?? '') !== '';
+      expect({ final, delivered: inTemplate || inSeed || !hasValue }).toEqual({
+        final,
+        delivered: true,
+      });
+      expect({ final, both: inTemplate && inSeed }).toEqual({ final, both: false });
+    }
+  });
+
+  test('sad: an empty value emits no line (absent is not empty)', async () => {
+    // ADDITIONAL_REDIRECT_URLS is '' at provision; `GOTRUE_URI_ALLOW_LIST=`
+    // would hand GoTrue an empty list instead of its compiled default.
+    expect(await seedFor()).not.toMatch(/^GOTRUE_URI_ALLOW_LIST=/m);
+  });
+
+  test('sad: a key the template still sets is left to the template', async () => {
+    // `environment:` wins over env_file, so seeding it would be dead text that
+    // drifts from the value actually in force.
+    const seed = renderSeedOperatorEnv(
+      'SITE_URL=https://a.example\nDISABLE_SIGNUP=true\n',
+      '    environment:\n      GOTRUE_SITE_URL: ${SITE_URL}\n      GOTRUE_DISABLE_SIGNUP: ${DISABLE_SIGNUP}\n',
+    );
+    expect(seed).toBe('');
+  });
+
+  test('writeInstanceStack writes the seed next to .env, mode 0600', async () => {
+    const parent = await mkdtemp(path.join(tmpdir(), 'compose-out-seed-'));
+    const outDir = path.join(parent, 'abcdefghij0123456789');
+    // `docker compose config -q` is the last step and needs docker; the files
+    // are on disk before it runs, so a missing docker must not fail this test.
+    await writeInstanceStack(inputs({ templateDir: REAL_TEMPLATE, outDir })).catch(() => {});
+    const seed = await readFile(path.join(outDir, '.env.operator'), 'utf8');
+    expect(seed).toMatch(/^GOTRUE_SITE_URL=/m);
+    expect((await stat(path.join(outDir, '.env.operator'))).mode & 0o777).toBe(0o600);
     await rm(parent, { recursive: true });
   });
 });

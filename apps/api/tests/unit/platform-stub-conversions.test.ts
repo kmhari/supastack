@@ -757,3 +757,149 @@ describe('GET /platform/projects/:ref/run-lints/:name', () => {
     await app.close();
   });
 });
+
+// ── response envelopes: upstream wraps these; a bare list crashes Studio ──────
+
+describe('upstream response envelopes', () => {
+  const SLUG = 'my-org';
+  const EMPTY: Array<[string, unknown]> = [
+    [`/platform/organizations/${SLUG}/apps`, { apps: [] }],
+    [`/platform/organizations/${SLUG}/apps/installations`, { installations: [] }],
+    [`/platform/organizations/${SLUG}/tax-ids`, { tax_id: null }],
+    [`/platform/storage/${REF}/vector-buckets`, { vectorBuckets: [] }],
+    [`/platform/storage/${REF}/analytics-buckets`, { data: [] }],
+    [`/platform/replication/${REF}/sources`, { sources: [] }],
+    [`/platform/replication/${REF}/destinations`, { destinations: [] }],
+    [`/platform/replication/${REF}/pipelines`, { pipelines: [] }],
+    [
+      `/platform/integrations/vercel/connections/project/${REF}`,
+      { integrations: [], marketplace_integrations: [] },
+    ],
+  ];
+
+  it.each(EMPTY)('happy: GET %s → its envelope', async (url, body) => {
+    const app = await buildApp();
+    const res = await app.inject({ method: 'GET', url });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual(body);
+    await app.close();
+  });
+
+  it.each(EMPTY)('sad: GET %s unauthenticated → 401', async (url) => {
+    const app = await buildApp(false);
+    expect((await app.inject({ method: 'GET', url })).statusCode).toBe(401);
+    await app.close();
+  });
+
+  it('happy: billing plans → {plans:[…]} with the current plan flagged', async () => {
+    const app = await buildApp();
+    const res = await app.inject({
+      method: 'GET',
+      url: `/platform/organizations/${SLUG}/billing/plans`,
+    });
+    expect(res.json().plans).toEqual([
+      { id: 'pro', name: 'Pro', price: 0, change_type: 'none', is_current: true },
+    ]);
+    await app.close();
+  });
+
+  it('happy: clone → an object with an empty backups list', async () => {
+    const app = await buildApp();
+    const res = await app.inject({ method: 'GET', url: `/platform/database/${REF}/clone` });
+    expect(res.json()).toMatchObject({ backups: [], physicalBackupData: {}, pitr_enabled: false });
+    await app.close();
+  });
+
+  it('happy: clone status → the project with an empty clones list', async () => {
+    const app = await buildApp();
+    const res = await app.inject({ method: 'GET', url: `/platform/database/${REF}/clone/status` });
+    expect(res.json()).toMatchObject({ ref: REF, clones: [] });
+    await app.close();
+  });
+
+  it('sad: clone status unauthenticated → 401', async () => {
+    const app = await buildApp(false);
+    const res = await app.inject({ method: 'GET', url: `/platform/database/${REF}/clone/status` });
+    expect(res.statusCode).toBe(401);
+    await app.close();
+  });
+
+  it('happy: project members → {members:[…]} keyed by user_id', async () => {
+    h.dbQueue = [[{ orgId: SLUG }], [{ gotrueId: 'u1', role: 'owner', email: 'op@x.dev' }]];
+    const app = await buildApp();
+    const res = await app.inject({ method: 'GET', url: `/platform/projects/${REF}/members` });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().members).toEqual([
+      expect.objectContaining({ user_id: 'u1', primary_email: 'op@x.dev', username: 'op' }),
+    ]);
+    await app.close();
+  });
+
+  it('sad: project members of an unknown project → 404', async () => {
+    h.dbQueue = [[]];
+    const app = await buildApp();
+    const res = await app.inject({ method: 'GET', url: `/platform/projects/${REF}/members` });
+    expect(res.statusCode).toBe(404);
+    await app.close();
+  });
+
+  const AUDIT_ROW = {
+    id: 42,
+    action: 'instance.pause',
+    actorUserId: 'u1',
+    actorEmail: 'admin@example.com',
+    targetKind: 'instance',
+    targetId: REF,
+    payload: { why: 'test' },
+    createdAt: new Date('2026-06-07T10:00:00.000Z'),
+  };
+
+  it('happy: org audit → action/actor objects, timestamp in microseconds', async () => {
+    // Queue: [org instances], [auditRows], [countRow]
+    h.dbQueue = [[{ ref: REF }], [AUDIT_ROW], [{ count: 1 }]];
+    const app = await buildApp();
+    const res = await app.inject({ method: 'GET', url: `/platform/organizations/${SLUG}/audit` });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.retention_period).toBe(0);
+    expect(body.result[0]).toMatchObject({
+      request_id: '42',
+      timestamp: Date.parse('2026-06-07T10:00:00.000Z') * 1000,
+      project_ref: REF,
+      organization_slug: null,
+      action: { name: 'instance.pause', status: 200, metadata: { why: 'test' } },
+      actor: { token_type: 'user', user_id: 'u1', email: 'admin@example.com' },
+      // the older flat fields stay
+      actor_email: 'admin@example.com',
+      created_at: '2026-06-07T10:00:00.000Z',
+    });
+    await app.close();
+  });
+
+  it('happy: profile audit → the caller is the actor', async () => {
+    h.dbQueue = [[{ ...AUDIT_ROW, targetKind: 'org', targetId: SLUG }], [{ count: 1 }]];
+    const app = await buildApp();
+    const res = await app.inject({ method: 'GET', url: '/platform/profile/audit' });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().result[0]).toMatchObject({
+      organization_slug: SLUG,
+      project_ref: null,
+      action: { name: 'instance.pause' },
+      actor: { user_id: 'u1' },
+    });
+    await app.close();
+  });
+
+  it('sad: audit DB error → 500, unauthenticated profile audit → 401', async () => {
+    h.dbReject = new Error('connection pool exhausted');
+    const app = await buildApp();
+    const res = await app.inject({ method: 'GET', url: `/platform/organizations/${SLUG}/audit` });
+    expect(res.statusCode).toBe(500);
+    await app.close();
+    const anon = await buildApp(false);
+    expect((await anon.inject({ method: 'GET', url: '/platform/profile/audit' })).statusCode).toBe(
+      401,
+    );
+    await anon.close();
+  });
+});

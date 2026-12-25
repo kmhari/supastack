@@ -110,7 +110,9 @@ if ! docker info >/dev/null 2>&1; then
     # $0 = "bash", and exec'ing that drops into a bare shell, not the install.
     if [[ -f "$0" ]]; then
       warn "Docker daemon not reachable yet. Re-running via 'sg docker'…"
-      exec sg docker "$0 $*"
+      # `bash $0`, not `$0`: a script fetched with `curl -o` and run as
+      # `bash install.sh` has no execute bit, and exec'ing it fails with 126.
+      exec sg docker "bash $0 $*"
     fi
     die "Docker installed, but your docker group membership isn't active in this shell. Log out and back in (or run as root) and re-run the installer."
   fi

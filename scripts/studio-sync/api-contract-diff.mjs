@@ -21,12 +21,19 @@
 //   --head <ref>     contract we would move to (default: upstream master)
 //   --api-dir <dir>  supastack api routes (default: ./apps/api/src/routes)
 //   --json           emit machine-readable findings instead of the report
+//   --probe <url>    also GET every implemented route on a running api and check
+//                    its JSON against head. Read-only. Needs SUPASTACK_PROBE_TOKEN
+//                    in the environment, plus --ref <project> and --org <slug> to
+//                    fill `{ref}` and `{slug}`; routes with other params are skipped.
 //
-// Exit: 0 no actionable drift | 1 endpoints we implement moved | 2 usage error
+// Exit: 0 no actionable drift | 1 endpoints we implement moved, or a probed
+//       response does not match upstream | 2 usage error
 
 import { execFileSync } from 'node:child_process';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve as resolvePath } from 'node:path';
+import ts from 'typescript';
 
 const UPSTREAM_REPO = 'supabase/supabase';
 const FORK_REPO = 'kmhari/supabase';
@@ -104,9 +111,87 @@ function resolveTypesFile(ref, candidates) {
   return null;
 }
 
-// Path keys sit at two-space indent inside `export interface paths`, and each
-// block closes on a bare two-space `}`. Slicing on that is enough to compare
-// operation shapes without pulling in a TypeScript parser.
+// A path's block in the generated file is only operation NAMES
+// (`get: operations['X']`), so comparing that text sees a rename and nothing
+// else: a field added to X's response leaves the block identical. Resolve every
+// operation through the TypeScript checker instead and compare what it expands
+// to, one line per leaf:
+//   GET responses.200.content.application/json[].identifier: string
+// Flat lines make the report able to say WHAT moved, not just that something did.
+const METHODS = ['get', 'put', 'post', 'delete', 'patch', 'head', 'options'];
+const NULLISH = ts.TypeFlags.Null | ts.TypeFlags.Undefined;
+
+function shapeWriter(checker) {
+  const isObject = (t) => Boolean(t.flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection));
+  const optional = (p) => (p.flags & ts.SymbolFlags.Optional ? '?' : '');
+  const members = (t, dropUndefined) =>
+    (t.isUnion() ? t.types : [t]).filter(
+      (m) => !(dropUndefined && m.flags & ts.TypeFlags.Undefined),
+    );
+
+  // One canonical line for a whole type. Used for leaves and for unions that
+  // mix object shapes, where there is no single dotted path to hang a field on.
+  function inline(type, seen, dropUndefined = false) {
+    const parts = members(type, dropUndefined).map((t) => {
+      if (t.flags & ts.TypeFlags.StringLiteral) return JSON.stringify(t.value);
+      if (t.flags & ts.TypeFlags.NumberLiteral) return String(t.value);
+      if (!isObject(t)) return checker.typeToString(t);
+      // Recursive JSON types come back to the same array or object.
+      if (seen.has(t)) return '<cycle>';
+      const inner = new Set(seen).add(t);
+      if (checker.isArrayType(t) || checker.isTupleType(t))
+        return `[${checker
+          .getTypeArguments(t)
+          .map((x) => inline(x, inner))
+          .join(', ')}]`;
+      const props = checker
+        .getPropertiesOfType(t)
+        .map((p) => `${p.name}${optional(p)}: ${inline(checker.getTypeOfSymbol(p), inner, true)}`)
+        .concat(
+          checker
+            .getIndexInfosOfType(t)
+            .map((i) => `[${checker.typeToString(i.keyType)}]: ${inline(i.type, inner)}`),
+        );
+      return `{${props.sort().join('; ')}}`;
+    });
+    const set = new Set(parts);
+    // The checker hands back `boolean` as true | false once it is in a union.
+    if (set.has('true') && set.has('false')) {
+      set.delete('true');
+      set.delete('false');
+      set.add('boolean');
+    }
+    return [...set].sort().join(' | ') || 'never';
+  }
+
+  // `segs` is the route to a leaf: ['GET', 'responses', '200', …, 'items', '[]', 'id?'].
+  // Kept as a list because property names contain dots (`pg_net.batch_size`).
+  function flatten(type, segs, out, seen, dropUndefined = false) {
+    const all = members(type, dropUndefined);
+    const solid = all.filter((t) => !(t.flags & NULLISH));
+    const only = solid.length === 1 ? solid[0] : null;
+    if (!only || !isObject(only) || seen.has(only)) {
+      const text = inline(type, seen, dropUndefined);
+      // `query?: never` and friends: the generator's way of saying "absent".
+      if (text !== 'never') out.push({ segs, text });
+      return;
+    }
+    if (all.length > 1) out.push({ segs, text: 'nullable' });
+    const inner = new Set(seen).add(only);
+    if (checker.isArrayType(only))
+      return flatten(checker.getTypeArguments(only)[0], [...segs, '[]'], out, inner);
+    const props = checker.getPropertiesOfType(only);
+    const index = checker.getIndexInfosOfType(only);
+    if (!props.length && !index.length) return void out.push({ segs, text: '{}' });
+    for (const p of props)
+      flatten(checker.getTypeOfSymbol(p), [...segs, p.name + optional(p)], out, inner, true);
+    for (const i of index)
+      flatten(i.type, [...segs, `[${checker.typeToString(i.keyType)}]`], out, inner);
+  }
+  return flatten;
+}
+
+// Returns Map<path, leaf[]>: every leaf `{ segs, text }` of every method on the path.
 function extractPaths(ref, typesFile, match) {
   // A surface can be absent at one end of the range (api-v2.d.ts does not exist
   // before the split). That is not an error: it means every path on that surface
@@ -117,31 +202,39 @@ function extractPaths(ref, typesFile, match) {
     console.error(`FATAL: ${typesFile} missing at ${ref} — upstream moved the generated types`);
     process.exit(2);
   }
-  const lines = src.split('\n');
-  const out = new Map();
-  let key = null;
-  let buf = [];
-  for (const line of lines) {
-    const m = line.match(/^ {2}'(\/[^']*)': \{$/);
-    if (m) {
-      key = match.test(m[1]) ? m[1] : null;
-      buf = [];
-      continue;
+  const tmp = mkdtempSync(join(tmpdir(), 'api-contract-diff-'));
+  try {
+    const file = join(tmp, 'types.d.ts');
+    writeFileSync(file, src);
+    const program = ts.createProgram([file], { strict: true, noEmit: true, skipLibCheck: true });
+    const checker = program.getTypeChecker();
+    const paths = program
+      .getSourceFile(file)
+      .statements.find(
+        (n) =>
+          (ts.isInterfaceDeclaration(n) || ts.isTypeAliasDeclaration(n)) && n.name.text === 'paths',
+      );
+    if (!paths) {
+      console.error(`FATAL: no \`paths\` type in ${typesFile} at ${ref} — the generator changed`);
+      process.exit(2);
     }
-    if (key !== null) {
-      if (line === '  }') {
-        out.set(key, buf.join('\n'));
-        key = null;
-      } else {
-        // Drop JSDoc/comment lines. Upstream rewords endpoint descriptions
-        // constantly; a prose edit is not contract drift, and reporting it as
-        // CHANGED buries the operations that actually moved.
-        const t = line.trim();
-        if (t && !/^(\/\*\*|\*\/|\*|\/\/)/.test(t)) buf.push(t);
+    const flatten = shapeWriter(checker);
+    const out = new Map();
+    for (const p of checker.getPropertiesOfType(checker.getTypeAtLocation(paths.name))) {
+      if (!match.test(p.name)) continue;
+      const item = checker.getTypeOfSymbol(p);
+      const lines = [];
+      for (const method of METHODS) {
+        const op = item.getProperty(method);
+        if (op)
+          flatten(checker.getTypeOfSymbol(op), [method.toUpperCase()], lines, new Set(), true);
       }
+      out.set(p.name, lines);
     }
+    return out;
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
   }
-  return out;
 }
 
 // Fastify `:ref` and OpenAPI `{ref}` describe the same slot, and the two sides
@@ -154,24 +247,23 @@ const shape = (p) => p.replace(/\{[^}]*\}/g, '{}').replace(/:[A-Za-z0-9_]+/g, '{
 // registered with `{ prefix: '/v1' }` (server.ts) and its literals are RELATIVE,
 // so scanning for '/v1/...' strings there finds nothing. Prepend the mount or the
 // entire Management API compatibility surface reads as unimplemented.
-function collectRoutes(root, { match, mount = '' }) {
+function collectRoutes(roots, { match, mount = '' }) {
   const found = new Map();
-  const walk = (d) => {
-    for (const entry of readdirSync(d)) {
-      const full = join(d, entry);
-      if (statSync(full).isDirectory()) walk(full);
-      else if (/\.(ts|mts|js|mjs)$/.test(entry)) {
-        const src = readFileSync(full, 'utf8');
-        for (const m of src.matchAll(/['"`](\/[^'"`\s]*)['"`]/g)) {
-          const path = mount + m[1];
-          if (!match.test(path)) continue;
-          const s = shape(path);
-          if (!found.has(s)) found.set(s, { path, file: full });
-        }
-      }
+  const scan = (full) => {
+    const src = readFileSync(full, 'utf8');
+    for (const m of src.matchAll(/['"`](\/[^'"`\s]*)['"`]/g)) {
+      // A literal that already carries the mount is a full path (server.ts).
+      const path = m[1].startsWith(`${mount}/`) ? m[1] : mount + m[1];
+      if (!match.test(path)) continue;
+      const s = shape(path);
+      if (!found.has(s)) found.set(s, { path, file: full });
     }
   };
-  walk(root);
+  const walk = (full) => {
+    if (!statSync(full).isDirectory()) return /\.(ts|mts|js|mjs)$/.test(full) && scan(full);
+    for (const entry of readdirSync(full)) walk(join(full, entry));
+  };
+  for (const root of roots) walk(root);
   return found;
 }
 
@@ -197,7 +289,6 @@ const UNSERVED_TRIAGE = [
       'log and retry/test actions. Self-hosted has no equivalent concept and no ' +
       'Studio screen reaches them.',
     paths: [
-      '/v1/webhooks/events',
       '/v2/organizations/{}/webhooks/deliveries/{}',
       '/v2/organizations/{}/webhooks/deliveries/{}/retry',
       '/v2/organizations/{}/webhooks/endpoints',
@@ -245,18 +336,18 @@ const UNSERVED_TRIAGE = [
   },
   {
     reason:
-      'Edge Workers. Studio DOES call the first two, but the layout redirects before ' +
-      'the query mounts. Note the query`s own `enabled` is IS_PLATFORM && projectRef ' +
-      'and does NOT check the flag — only the redirect stops it.',
+      'Compute (called Edge Workers until 2026-12). Studio DOES call the first two, ' +
+      'but the layout returns null before the query mounts. The query`s own `enabled` ' +
+      'does NOT check the flag — only the layout stops it.',
     gate:
-      'useFlag(`workers`) in components/layouts/WorkersLayout/WorkersLayout.tsx:97; ' +
+      'useFlag(`compute`) in components/layouts/ComputeLayout/ComputeLayout.tsx:57; ' +
       'useFlag returns false on an empty ConfigCat store ' +
-      '(packages/common/feature-flags.tsx:280), which is the self-hosted case.',
+      '(packages/common/feature-flags.tsx:334), which is the self-hosted case.',
     paths: [
-      '/v2/projects/{}/workers',
-      '/v2/projects/{}/workers/{}',
-      '/v2/projects/{}/workers/{}/deploy',
-      '/v2/projects/{}/workers/{}/uploads',
+      '/v2/projects/{}/compute',
+      '/v2/projects/{}/compute/{}',
+      '/v2/projects/{}/compute/{}/deploy',
+      '/v2/projects/{}/compute/{}/uploads',
     ],
   },
   {
@@ -281,6 +372,172 @@ const UNSERVED_TRIAGE = [
       'screen means serving all three, not just this one.',
     gate: 'none — this one is genuinely broken, not gated.',
     paths: ['/platform/mcp-tools-permissions'],
+  },
+  // ── Triaged at upstream b904e1ac81 (2026-12-24). "No call site" means none in
+  //    apps/studio/data, which is all studio-demand-diff scans. ────────────────
+  {
+    reason:
+      'Replication (ETL pipelines). Studio calls these from Database > Pipelines, ' +
+      'which we hide: supastack has no ETL backend and every /platform/replication ' +
+      'route we do serve is a stub. Un-hiding the page makes `regions` live at once.',
+    gate:
+      '`database:replication` in disabled_features of our GET/POST /platform/profile ' +
+      '(apps/api/src/routes/platform-misc.ts), read by useIsFeatureEnabled in ' +
+      'routes/project/$ref/database/pipelines/index.tsx:40. The v2 calls also need a ' +
+      'sourceId our sources stub never returns.',
+    paths: [
+      '/platform/replication/regions',
+      '/platform/replication/v2/{}/sources/{}/publications',
+      '/platform/replication/v2/{}/sources/{}/publications/{}',
+      '/platform/replication/v2/{}/sources/{}/tables',
+      '/platform/replication/v2/{}/sources/{}/tables/{}/columns',
+    ],
+  },
+  {
+    reason:
+      'Scoped OAuth app approvals and grants. Studio calls the first six, each behind ' +
+      'a rollout flag; with the flag off the older AuthorizedApps screens render.',
+    gate:
+      'useFlag(`enableScopedOAuthManage`) in ' +
+      'components/interfaces/Organization/OAuthApps/OAuthApps.tsx:14 and ' +
+      'routes/_app/account/apps.tsx:24; useFlag(`enableScopedOAuthConsent`) in ' +
+      'routes/authorize.tsx:22 for preflight.',
+    paths: [
+      '/platform/organizations/{}/oauth/approvals',
+      '/platform/organizations/{}/oauth/approvals/{}',
+      '/platform/organizations/{}/oauth/approvals/{}/grants',
+      '/platform/organizations/{}/oauth/authorizations/{}/preflight',
+      '/platform/profile/oauth/grants',
+      '/platform/profile/oauth/grants/{}',
+      '/platform/organizations/{}/oauth/authorizations/{}/projects/{}/database-access',
+    ],
+  },
+  {
+    reason:
+      'Flag-gated previews Studio calls only once a ConfigCat flag resolves: log ' +
+      'volume controls, the collation-upgrade notice, the Health Advisor run and the ' +
+      'trace waterfall. Watch db-integrity: its toast hook is mounted in ProjectLayout, ' +
+      'so if its flag ever resolves it fires on every project page.',
+    gate:
+      'useFlag(`enableLogVolumeControls`) and useFlag(`enableTracesWaterfall`) in ' +
+      'components/interfaces/App/FeaturePreview/FeaturePreviewContext.tsx:192,185; ' +
+      'useFlag(`collationUpgradeUxOrgs`) in ' +
+      'components/interfaces/Database/Collation/useIsCollationUpgradeUxEnabled.ts:8; ' +
+      'useFlag(`healthAdvisor`) in data/lint/health-lints-query.ts:84.',
+    paths: [
+      '/platform/projects/{}/analytics/log-settings',
+      '/platform/database/{}/db-integrity/operations/{}',
+      '/v2/projects/{}/advisors/run',
+      '/v2/projects/{}/analytics/traces/{}',
+    ],
+  },
+  {
+    reason: 'Analytics warehouse reads Studio calls. Cloud product, no self-hosted backend.',
+    gate:
+      'ConfigCat list `warehouse` in hooks/misc/useIsWarehouseEnabled.ts:12; ' +
+      'packages/common/configcat.ts returns [] with no client.',
+    paths: ['/platform/warehouse/{}', '/platform/warehouse/{}/metrics'],
+  },
+  {
+    reason: 'The rest of the analytics warehouse surface: same product, no call site.',
+    paths: [
+      '/platform/warehouse/{}/resync',
+      '/v2/projects/{}/warehouse',
+      '/v2/projects/{}/warehouse/capacity',
+      '/v2/projects/{}/warehouse/connection',
+      '/v2/projects/{}/warehouse/enable',
+      '/v2/projects/{}/warehouse/ingestion-stats',
+      '/v2/projects/{}/warehouse/query-stats',
+      '/v2/projects/{}/warehouse/replication/add',
+      '/v2/projects/{}/warehouse/replication/remove',
+      '/v2/projects/{}/warehouse/replication/restart',
+      '/v2/projects/{}/warehouse/replication/resync',
+      '/v2/projects/{}/warehouse/setups',
+      '/v2/projects/{}/warehouse/setups/current',
+      '/v2/projects/{}/warehouse/status',
+      '/v2/projects/{}/warehouse/storage-stats',
+      '/v2/projects/{}/warehouse/tables',
+      '/v2/projects/{}/warehouse/tables/{}',
+      '/v2/projects/{}/warehouse/tables/{}/layout',
+      '/v2/projects/{}/warehouse/teardowns/current',
+    ],
+  },
+  {
+    reason:
+      'Stripe Atlas partner onboarding. Studio calls both, but only on ' +
+      '/stripe-atlas-application with a token from Stripe.',
+    gate: 'token check in data/stripe-atlas/stripe-atlas-application-query.ts:43.',
+    paths: ['/platform/stripe/atlas/application', '/platform/stripe/atlas/application/complete'],
+  },
+  {
+    reason:
+      'Cloud commercial and compliance surface: HIPAA agreements, billing, usage ' +
+      'meters, maintenance windows, provisioning limits, support CSAT. No call site, ' +
+      'and nothing on a self-hosted VM to back them.',
+    paths: [
+      '/platform/hipaa/agreements/{}/accept',
+      '/platform/hipaa/agreements/{}/preview',
+      '/platform/organizations/{}/hipaa',
+      '/platform/organizations/{}/hipaa/agreements/accept',
+      '/platform/organizations/{}/hipaa/agreements/delegate',
+      '/platform/organizations/{}/hipaa/agreements/{}',
+      '/platform/organizations/{}/hipaa/agreements/{}/cancel',
+      '/platform/organizations/{}/hipaa/agreements/{}/resend',
+      '/platform/organizations/{}/hipaa/disable',
+      '/platform/organizations/{}/hipaa/projects',
+      '/platform/organizations/{}/billing/credits/burndown',
+      '/platform/organizations/{}/provisioning-limits/requests',
+      '/platform/support/csat',
+      '/v2/organizations/{}/billing/invoices',
+      '/v2/organizations/{}/billing/subscription',
+      '/v2/organizations/{}/maintenance/windows',
+      '/v2/organizations/{}/usage/meters/{}',
+      '/v2/organizations/{}/usage/meters/{}/top-projects',
+      '/v2/public/usage-meter-catalog',
+    ],
+  },
+  {
+    reason:
+      'New upstream surface with no Studio call site yet: storage JWKS and bucket ' +
+      'lifecycle, read-replica promotion, Vercel JIT access, and v2 environments, ' +
+      'notebooks, functions, branches, backup downloads, database clone and the ' +
+      'single-member read. Re-triage when studio-demand-diff shows a caller — the ' +
+      'storage ones are the likeliest to matter self-hosted.',
+    paths: [
+      '/platform/storage/{}/buckets/{}/lifecycle',
+      '/platform/storage/{}/jwks',
+      '/platform/storage/{}/jwks/url-signing/standby',
+      '/platform/storage/{}/jwks/url-signing/standby/{}/swap',
+      '/platform/storage/{}/jwks/{}',
+      '/platform/projects/{}/read-replicas/promote',
+      '/platform/integrations/vercel/connections/{}/enable-jit-access',
+      '/v2/organizations/{}/members/{}',
+      '/v2/projects/{}/backups/download',
+      '/v2/projects/{}/backups/downloadable-backups',
+      '/v2/projects/{}/branches',
+      '/v2/projects/{}/database/clone/cloneable-backups',
+      '/v2/projects/{}/database/clone/status',
+      '/v2/projects/{}/environments/{}/deploy',
+      '/v2/projects/{}/environments/{}/secrets',
+      '/v2/projects/{}/environments/{}/secrets/{}',
+      '/v2/projects/{}/environments/{}/variables',
+      '/v2/projects/{}/environments/{}/variables/{}',
+      '/v2/projects/{}/functions',
+      '/v2/projects/{}/notebooks',
+      '/v2/projects/{}/notebooks/{}',
+    ],
+  },
+  {
+    reason:
+      'New /v1 operations no client we ship against calls (supabase CLI 3.0.0 has ' +
+      'none of them): the Prometheus scrape that replaces endpoints/metrics (also ' +
+      '501 here), review of a pending network-restriction change (our GET never ' +
+      'returns pending_config), and the Vercel OIDC token exchange. They answer 501.',
+    paths: [
+      '/v1/projects/{}/analytics/metrics',
+      '/v1/projects/{}/network-restrictions/review',
+      '/v1/projects/{}/oauth/token',
+    ],
   },
 ];
 
@@ -320,6 +577,9 @@ const SURFACES = [
     types: ['packages/api-types/types/api-v1.d.ts', 'packages/api-types/types/api.d.ts'],
     match: /^\/v1\//,
     routeDir: 'apps/api/src/routes/management',
+    // server.ts registers a block of /v1 stubs inline, ahead of the management
+    // plugin. Left out, a reshape of any of them is reported by no surface.
+    extraFiles: ['apps/api/src/server.ts'],
     mount: '/v1',
     consumer: 'the supabase CLI / MCP clients hit the 501 catch-all',
   },
@@ -344,6 +604,33 @@ const SURFACES = [
 
 const apiRoot = resolvePath(opts['api-dir'] ?? 'apps/api/src/routes');
 
+const leafKey = (segs) => segs.join('.').replaceAll('.[]', '[]');
+
+// What moved inside one leaf. For a plain union only the members that came or
+// went matter: a 100-member enum that gained one value should say which one.
+function delta(was, now) {
+  if (/[{[]/.test(was + now)) return `${was}  →  ${now}`;
+  const a = new Set(was.split(' | '));
+  const b = new Set(now.split(' | '));
+  const gained = [...b].filter((x) => !a.has(x));
+  const lost = [...a].filter((x) => !b.has(x));
+  return [
+    gained.length && `gained ${gained.join(' | ')}`,
+    lost.length && `lost ${lost.join(' | ')}`,
+  ]
+    .filter(Boolean)
+    .join('; ');
+}
+
+// Print order within a path: what can break a caller first. A changed or
+// removed leaf, then a response field upstream now REQUIRES (Studio will read
+// it), then everything that is merely new.
+function risk(line) {
+  if (line[0] !== '+') return line[0] === '~' ? 0 : 1;
+  const key = line.slice(2, line.indexOf(': '));
+  return key.includes('.responses.') && !key.endsWith('?') ? 2 : 3;
+}
+
 function analyse(surface) {
   const baseTypes = resolveTypesFile(base, surface.types);
   const headTypes = resolveTypesFile(head, surface.types);
@@ -359,7 +646,7 @@ function analyse(surface) {
   const dir = surface.mount === '' ? apiRoot : resolvePath(surface.routeDir);
   let routes;
   try {
-    routes = collectRoutes(dir, {
+    routes = collectRoutes([dir, ...(surface.extraFiles ?? []).map((f) => resolvePath(f))], {
       match: surface.routeMatch ?? surface.match,
       mount: surface.mount,
     });
@@ -375,13 +662,27 @@ function analyse(surface) {
   const changed = []; // we implement it; upstream reshaped it
   const added = []; // upstream added it; we do not implement it
 
+  const probeTargets = []; // we implement it and head defines a JSON 200 for GET
   for (const [s, impl] of routes) {
     const inBase = baseByShape.get(s);
     const inHead = headByShape.get(s);
+    const leaves = inHead?.body.filter((l) => JSON_200.every((seg, i) => l.segs[i] === seg));
+    if (leaves?.length) probeTargets.push({ path: inHead.path, file: impl.file, leaves });
     if (inBase && !inHead)
       removed.push({ path: impl.path, file: impl.file, upstream: inBase.path });
-    else if (inBase && inHead && inBase.body !== inHead.body)
-      changed.push({ path: impl.path, file: impl.file, upstream: inHead.path });
+    else if (inBase && inHead) {
+      const was = new Map(inBase.body.map((l) => [leafKey(l.segs), l.text]));
+      const now = new Map(inHead.body.map((l) => [leafKey(l.segs), l.text]));
+      const diff = [];
+      for (const [k, v] of now) {
+        if (!was.has(k)) diff.push(`+ ${k}: ${v}`);
+        else if (was.get(k) !== v) diff.push(`~ ${k}: ${delta(was.get(k), v)}`);
+      }
+      for (const [k, v] of was) if (!now.has(k)) diff.push(`- ${k}: ${v}`);
+      diff.sort((x, y) => risk(x) - risk(y));
+      if (diff.length)
+        changed.push({ path: impl.path, file: impl.file, upstream: inHead.path, diff });
+    }
   }
 
   for (const [s, up] of headByShape) {
@@ -404,10 +705,92 @@ function analyse(surface) {
     changed,
     added,
     headShapes: [...headByShape.keys()],
+    probeTargets,
   };
 }
 
+// ------------------------------------------------------------------- probe
+//
+// The diff above only sees what upstream CHANGED between two refs. A handler that
+// never matched upstream is invisible to it: /platform/projects/{ref}/config/supavisor
+// returned an object where upstream has always returned a list, no diff ever
+// flagged it, and a rebuilt Studio crashed on `data.find`. Only asking a running
+// api shows that, so --probe does: presence of every field upstream requires, and
+// list-versus-object at every level. It does not check leaf types.
+const JSON_200 = ['GET', 'responses', '200', 'content', 'application/json'];
+const kindOf = (v) =>
+  Array.isArray(v) ? 'a list' : typeof v === 'object' ? 'an object' : `a ${typeof v}`;
+
+function mismatches(body, leaves) {
+  const found = new Set();
+  const walk = (v, segs, at) => {
+    // A null where upstream has an object is common and usually declared nullable.
+    if (!segs.length || v === null || v === undefined) return;
+    const [seg, ...rest] = segs;
+    if (seg === '[]') {
+      if (!Array.isArray(v)) return void found.add(`${at}: expected a list, got ${kindOf(v)}`);
+      return v.slice(0, 3).forEach((el) => walk(el, rest, `${at}[]`));
+    }
+    if (seg.startsWith('[')) return; // index signature: any key satisfies it
+    if (typeof v !== 'object' || Array.isArray(v))
+      return void found.add(`${at}: expected an object, got ${kindOf(v)}`);
+    const name = seg.replace(/\?$/, '');
+    if (name in v) walk(v[name], rest, `${at}.${name}`);
+    else if (name === seg) found.add(`${at}.${name}: missing, upstream requires it`);
+  };
+  for (const l of leaves) walk(body, l.segs.slice(JSON_200.length), 'body');
+  return [...found];
+}
+
+async function probe(url, targets) {
+  const token = process.env.SUPASTACK_PROBE_TOKEN;
+  if (!token) {
+    console.error('FATAL: --probe needs SUPASTACK_PROBE_TOKEN in the environment');
+    process.exit(2);
+  }
+  const fill = { ref: opts.ref, slug: opts.org };
+  const out = { matched: 0, skipped: 0, mismatched: [], notOk: [] };
+  for (const t of targets) {
+    const names = [...t.path.matchAll(/\{([^}]+)\}/g)].map((m) => m[1]);
+    if (names.some((n) => !fill[n])) {
+      out.skipped++;
+      continue;
+    }
+    let status;
+    let body;
+    try {
+      const res = await fetch(
+        url.replace(/\/$/, '') + t.path.replace(/\{([^}]+)\}/g, (_, n) => fill[n]),
+        {
+          headers: { authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(15_000),
+        },
+      );
+      status = res.status;
+      body = status === 200 ? await res.json() : undefined;
+    } catch (err) {
+      status = err.name === 'SyntaxError' ? 'not JSON' : 'no answer';
+    }
+    if (body === undefined) {
+      out.notOk.push({ path: t.path, status });
+      continue;
+    }
+    const problems = mismatches(body, t.leaves);
+    if (problems.length) out.mismatched.push({ path: t.path, file: t.file, problems });
+    else out.matched++;
+  }
+  return out;
+}
+
 const reports = SURFACES.map(analyse);
+const probed = opts.probe
+  ? await probe(
+      opts.probe,
+      reports.flatMap((r) => r.probeTargets),
+    )
+  : null;
+// Leaves are the probe's working data, not a finding: keep them out of --json.
+for (const r of reports) delete r.probeTargets;
 
 // Closed-world check on the triage list itself: an entry no surface's head spec
 // declares is a justification for something that no longer exists. Left unchecked
@@ -419,14 +802,18 @@ const reports = SURFACES.map(analyse);
 const allHeadShapes = new Set(reports.flatMap((r) => r.headShapes));
 const staleTriage = [...triageByShape.keys()].filter((p) => !allHeadShapes.has(p));
 const actionable =
-  reports.reduce((n, r) => n + r.removed.length + r.changed.length, 0) + staleTriage.length;
+  reports.reduce((n, r) => n + r.removed.length + r.changed.length, 0) +
+  staleTriage.length +
+  (probed?.mismatched.length ?? 0);
 
 if (opts.json) {
-  console.log(JSON.stringify({ base, head, surfaces: reports, staleTriage }, null, 2));
+  console.log(JSON.stringify({ base, head, surfaces: reports, staleTriage, probed }, null, 2));
   process.exit(actionable ? 1 : 0);
 }
 
 const rel = (f) => f.replace(process.cwd() + '/', '');
+// Enough to see which field moved; --json carries every line.
+const DIFF_LINES = 6;
 
 console.log(`\nAPI contract drift`);
 console.log(`  base ${base.slice(0, 10)}  ->  head ${head}`);
@@ -452,7 +839,13 @@ for (const r of reports) {
     console.log(
       `  CHANGED — we implement it, upstream reshaped the operation (${r.changed.length})`,
     );
-    for (const x of r.changed) console.log(`    ${x.path}\n      ${rel(x.file)}`);
+    for (const x of r.changed) {
+      console.log(`    ${x.path}\n      ${rel(x.file)}`);
+      for (const l of x.diff.slice(0, DIFF_LINES))
+        console.log(`        ${l.length > 150 ? `${l.slice(0, 149)}…` : l}`);
+      if (x.diff.length > DIFF_LINES)
+        console.log(`        … ${x.diff.length - DIFF_LINES} more line(s) — see --json`);
+    }
     console.log();
   }
   if (r.added.length) {
@@ -481,6 +874,35 @@ for (const r of reports) {
 
   if (!r.removed.length && !r.changed.length && !r.added.length)
     console.log('  no drift on any endpoint supastack implements\n');
+}
+
+if (probed) {
+  console.log(`── live responses from ${opts.probe} ─────────────────────────────────────────`);
+  console.log(
+    `\n  ${probed.matched} match upstream | ${probed.mismatched.length} do not | ` +
+      `${probed.notOk.length} did not answer 200 | ${probed.skipped} skipped (a param we cannot fill)\n`,
+  );
+  if (probed.mismatched.length) {
+    console.log(`  MISMATCH — our response is not the shape upstream declares`);
+    for (const x of probed.mismatched) {
+      console.log(`    ${x.path}\n      ${rel(x.file)}`);
+      for (const l of x.problems) console.log(`        ${l}`);
+    }
+    console.log();
+  }
+  if (probed.notOk.length) {
+    // Not counted as findings: a 400 for a missing query param or a 404 for an
+    // absent resource is a correct answer. A 500 here is worth a look.
+    console.log(`  not 200 (not counted)`);
+    for (const status of new Set(probed.notOk.map((x) => x.status)))
+      console.log(
+        `    ${status}: ${probed.notOk
+          .filter((x) => x.status === status)
+          .map((x) => x.path)
+          .join('  ')}`,
+      );
+    console.log();
+  }
 }
 
 if (staleTriage.length) {

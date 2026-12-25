@@ -134,8 +134,8 @@ export const migrationsRoutes: FastifyPluginAsync = async (app) => {
       throw new ManagementApiError(404, 'Project not found', 'not_found', { ref: req.params.ref });
     await app.authorizeOrg(req, 'instance.read', proj.orgId); // SEC-003
     try {
-      const migrations = await listMigrations(req.params.ref);
-      return { migrations };
+      // Upstream's `V1ListMigrationsResponse` is the bare list.
+      return await listMigrations(req.params.ref);
     } catch (err) {
       mapPgError(err);
     }

@@ -39,6 +39,12 @@ export const PostgresConfigResponseSchema = z.object({
   work_mem: memStr.optional(),
   checkpoint_timeout: timeStr.optional(),
   hot_standby_feedback: z.boolean().optional(),
+  // Added upstream 2026-12. The two dotted names are extension GUCs; the store
+  // answers 400 `unknown postgres parameter` when the extension is not loaded.
+  autovacuum_max_workers: z.number().int().optional(),
+  autovacuum_work_mem: memStr.optional(),
+  'pg_net.batch_size': z.number().int().optional(),
+  'pg_stat_statements.max': z.number().int().optional(),
 });
 
 export const UpdatePostgresConfigBodySchema = PostgresConfigResponseSchema.extend({
@@ -57,6 +63,9 @@ export const POSTGRES_INTEGER_FIELDS = new Set([
   'max_replication_slots',
   'max_wal_senders',
   'max_worker_processes',
+  'autovacuum_max_workers',
+  'pg_net.batch_size',
+  'pg_stat_statements.max',
 ]);
 
 export const POSTGRES_BOOLEAN_FIELDS = new Set(['track_commit_timestamp', 'hot_standby_feedback']);
@@ -87,4 +96,8 @@ export const POSTGRES_CONFIG_PARAM_NAMES = [
   'work_mem',
   'checkpoint_timeout',
   'hot_standby_feedback',
+  'autovacuum_max_workers',
+  'autovacuum_work_mem',
+  'pg_net.batch_size',
+  'pg_stat_statements.max',
 ] as const;

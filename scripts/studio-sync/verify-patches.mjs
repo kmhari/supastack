@@ -35,6 +35,7 @@ const MAIN_BRANCH = 'master';
 // Adding a patch means adding its file here AND an entry in SUPASTACK-PATCHES.md.
 const EXPECTED_PATCH_FILES = [
   'SUPASTACK-PATCHES.md',
+  'apps/studio/components/interfaces/Account/Security/ChangeEmailAddress.tsx',
   'apps/studio/components/interfaces/SignIn/ForgotPasswordWizard.tsx',
   'apps/studio/components/interfaces/SignIn/SignInForm.tsx',
   'packages/common/enabled-features/enabled-features.json',
@@ -49,7 +50,7 @@ const FLAGS_ALLOWED_TRUE = new Set(['dashboard_auth:sign_in_with_email']);
 // The unauthenticated auth surface — the only place an unguarded hCaptcha can
 // lock an operator out. Billing/account components also render hCaptcha, but
 // they sit behind a session on Cloud-only screens, so they are out of scope.
-const SIGNIN_DIR = 'apps/studio/components/interfaces/SignIn';
+const STUDIO_DIR = 'apps/studio';
 
 // Toolchain versions the monorepo pins and our derived image build must match.
 // These are NOT cosmetic: root package.json sets `packageManager`, and pnpm
@@ -58,15 +59,26 @@ const SIGNIN_DIR = 'apps/studio/components/interfaces/SignIn';
 // why it is asserted rather than trusted.
 const OUR_DOCKERFILE = 'infra/studio-platform/Dockerfile';
 const UPSTREAM_DOCKERFILE = 'apps/studio/Dockerfile';
+const OUR_FGA_FILE = 'apps/api/src/services/fga-permissions.ts';
+const FGA_REQUIREMENTS = 'packages/api-types/types/fga-requirements.ts';
 
 // Which dashboard_auth flag gates each auth screen. A screen whose flag patch 1
 // disables is unreachable, so an unguarded widget there is latent, not live —
 // it only bites if someone re-enables the flag. That is a WARN, not a FAIL.
+// BILLING marks a widget that only `execute()`s on a paid-plan action (Stripe
+// setup intent, credit top-up). Self-hosted has no paid plan, so it is latent.
+const BILLING = Symbol('billing');
 const SCREEN_GATED_BY = {
   'SignInForm.tsx': null, // always reachable
   'ForgotPasswordWizard.tsx': null, // reachable from email sign-in
+  'ChangeEmailAddress.tsx': null, // Account > Security, executes on every submit
   'SignUpForm.tsx': 'dashboard_auth:sign_up',
   'SignInSSOForm.tsx': 'dashboard_auth:sign_in_with_sso',
+  'AddNewPaymentMethodModal.tsx': BILLING,
+  'CreditCodeRedemption.tsx': BILLING,
+  'CreditTopUp.tsx': BILLING,
+  'PaymentMethodSelection.tsx': BILLING,
+  'routes/_app/new/index.tsx': BILLING, // new-org wizard: only for a non-FREE plan
 };
 
 // ---------------------------------------------------------------- cli + git
@@ -215,19 +227,22 @@ let resolvedFlags = null;
 //     assertion assumes Cloud always bakes a key. Our image bakes none, and an
 //     unguarded widget initializes with undefined and BLOCKS sign-in.
 {
-  const c = check('hCaptcha guard', SIGNIN_DIR);
+  const c = check('hCaptcha guard', STUDIO_DIR);
   const problems = [];
   let guarded = 0;
 
-  // Every file in the sign-in surface, not a hardcoded pair — a new auth screen
-  // added upstream has to be judged too.
+  // Every widget in Studio, not just the sign-in directory: upstream put one in
+  // Account > Security (#55331) and a sign-in-only scan passed straight over it.
   const listing =
-    git(['ls-tree', '--name-only', '-r', ref, '--', SIGNIN_DIR], { allowFail: true }) ?? '';
-  const screens = listing.split('\n').filter((f) => f.endsWith('.tsx'));
+    git(['grep', '-l', '<HCaptcha', ref, '--', STUDIO_DIR], { allowFail: true }) ?? '';
+  const screens = listing
+    .split('\n')
+    .map((f) => f.slice(f.indexOf(':') + 1))
+    .filter((f) => f.endsWith('.tsx'));
 
   if (!screens.length) {
     problems.push(
-      `${SIGNIN_DIR} has no .tsx files at ${ref} — upstream restructured the sign-in surface`,
+      `no <HCaptcha> render under ${STUDIO_DIR} at ${ref} — upstream restructured the captcha surface`,
     );
   }
 
@@ -248,7 +263,9 @@ let resolvedFlags = null;
       continue;
     }
 
-    const name = file.slice(file.lastIndexOf('/') + 1);
+    const base = file.slice(file.lastIndexOf('/') + 1);
+    // A generic basename (index.tsx) is keyed by its path under apps/studio.
+    const name = base in SCREEN_GATED_BY ? base : file.slice(STUDIO_DIR.length + 1);
     const gate = name in SCREEN_GATED_BY ? SCREEN_GATED_BY[name] : undefined;
     const detail =
       asserts > 0
@@ -260,6 +277,8 @@ let resolvedFlags = null;
       problems.push(`${name}: ${detail} (unknown screen — add it to SCREEN_GATED_BY)`);
     } else if (gate === null) {
       problems.push(`${name}: ${detail}`);
+    } else if (gate === BILLING) {
+      warnings.push(`${name}: ${detail} — latent only, executes on a paid-plan action`);
     } else if (resolvedFlags && resolvedFlags[gate] === false) {
       warnings.push(`${name}: ${detail} — latent only, gated off by ${gate}=false`);
     } else {
@@ -267,7 +286,7 @@ let resolvedFlags = null;
     }
   }
 
-  if (problems.length) c(false, `${problems.length} problem(s) on the sign-in surface`, problems);
+  if (problems.length) c(false, `${problems.length} problem(s) on the captcha surface`, problems);
   else c(true, `${guarded} reachable widget(s), every one behind a site-key guard`);
 }
 
@@ -309,6 +328,54 @@ let resolvedFlags = null;
       .map(([k, v]) => `${k}: ours ${got[k] ?? '(none)'} vs upstream ${v}`);
     if (drift.length) c(false, `${drift.length} pin(s) drifted from upstream`, drift);
     else c(true, `pnpm ${got.pnpm} + turbo ${got.turbo}, both matching upstream`);
+  }
+}
+
+// 5 — permission ids. Studio gates its UI on GET /platform/profile/permissions/v2
+//     with `permissions.includes(id)`: no wildcard, so an id our api does not
+//     list is a screen that silently hides. The ids live in an npm package
+//     (@supabase/shared-types), not in the monorepo, so our copy is pinned to
+//     the version Studio installs and checked against the ids its generated
+//     requirements file names.
+{
+  const c = check('permission ids', OUR_FGA_FILE);
+  const read = (file) => {
+    try {
+      return readFileSync(resolvePath(process.cwd(), file), 'utf8');
+    } catch {
+      return null;
+    }
+  };
+  const ours = read(OUR_FGA_FILE);
+  const wanted = show(ref, 'apps/studio/package.json')?.match(
+    /"@supabase\/shared-types"\s*:\s*"([^"]+)"/,
+  )?.[1];
+  // Keys in that file are 'METHOD /path'; a bare lowercase token is an id.
+  const required = new Set(show(ref, FGA_REQUIREMENTS)?.match(/'[a-z0-9_]+'/g));
+
+  if (ours === null) {
+    c(
+      false,
+      `${OUR_FGA_FILE} not readable from ${process.cwd()} — run from the supastack repo root`,
+    );
+  } else if (!wanted || !required.size) {
+    c(
+      false,
+      `cannot read the shared-types pin or ${FGA_REQUIREMENTS} at ${ref} — upstream moved them`,
+    );
+  } else {
+    const missing = [...required].filter((id) => !ours.includes(id));
+    const problems = [
+      ...(ours.includes(`shared-types@${wanted}`)
+        ? []
+        : [
+            `Studio pins shared-types ${wanted}; re-copy the ids and update the version in ${OUR_FGA_FILE}`,
+          ]),
+      ...missing.map((id) => `Studio requires ${id}, our list does not have it`),
+    ];
+    if (problems.length)
+      c(false, `${problems.length} problem(s) with the copied id list`, problems);
+    else c(true, `pinned to shared-types ${wanted}, all ${required.size} required id(s) listed`);
   }
 }
 

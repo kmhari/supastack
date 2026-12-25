@@ -81,7 +81,8 @@ never even run.
   the template at `/var/supastack/instances/<ref>/` — template changes affect
   new provisions only.
 - The platform Studio image is domain-agnostic: a placeholder apex is baked at
-  `next build` and sed-substituted with `SUPASTACK_APEX` at first boot. Studio
+  build time (TanStack Start: Vite + Nitro) and sed-substituted with
+  `SUPASTACK_APEX` at first boot. Studio
   source changes happen in the fork (kmhari/supabase, branch
   `supastack-studio`) with every patch documented in its SUPASTACK-PATCHES.md.
 - Platform images publish to Docker Hub (`kmhariharasudhan/supastack-*`),

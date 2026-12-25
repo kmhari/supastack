@@ -4,7 +4,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 vi.mock('drizzle-orm', () => ({ eq: () => ({}), and: () => ({}) }));
 
 // Mutable membership set the db mock returns for the permissions query.
-let memberships: { orgId: string }[] = [];
+let memberships: { orgId: string; role?: string }[] = [];
 
 vi.mock('@supastack/db', () => ({
   db: () => ({
@@ -87,4 +87,112 @@ describe('GET /platform/profile/permissions', () => {
     expect(res.json()).toEqual([]);
     await app.close();
   });
+});
+
+describe('GET /platform/profile/permissions/v2', () => {
+  type Body = { organizations: { slug: string; role: string; permissions: string[] }[] };
+
+  it('happy: one entry per org, slug = the id v1 sends, role in upstream spelling', async () => {
+    memberships = [
+      { orgId: 'orgaaaaaaaaaaaaaaaaa', role: 'owner' },
+      { orgId: 'orgbbbbbbbbbbbbbbbbb', role: 'read_only' },
+    ];
+    const app = await buildApp(true);
+    const res = await app.inject({ method: 'GET', url: '/platform/profile/permissions/v2' });
+    expect(res.statusCode).toBe(200);
+    const { organizations } = res.json() as Body;
+    expect(organizations.map((o) => [o.slug, o.role])).toEqual([
+      ['orgaaaaaaaaaaaaaaaaa', 'owner'],
+      ['orgbbbbbbbbbbbbbbbbb', 'readonly'],
+    ]);
+    expect(organizations[0]).toHaveProperty('projects', []);
+    await app.close();
+  });
+
+  it('happy: an owner holds every id — Studio checks with includes(), no wildcard', async () => {
+    memberships = [{ orgId: 'orgaaaaaaaaaaaaaaaaa', role: 'owner' }];
+    const app = await buildApp(true);
+    const res = await app.inject({ method: 'GET', url: '/platform/profile/permissions/v2' });
+    const [org] = (res.json() as Body).organizations;
+    expect(new Set(org!.permissions).size).toBe(103);
+    // What the api-keys, logs and SQL screens ask for.
+    for (const id of ['api_gateway_keys_read', 'analytics_logs_read', 'database_write'])
+      expect(org!.permissions).toContain(id);
+    expect(org!.permissions).not.toContain('%');
+    await app.close();
+  });
+
+  it('sad: lower roles lose the ids rbac.ts denies them', async () => {
+    memberships = [
+      { orgId: 'orgaaaaaaaaaaaaaaaaa', role: 'read_only' },
+      { orgId: 'orgbbbbbbbbbbbbbbbbb', role: 'developer' },
+      { orgId: 'orgccccccccccccccccc', role: 'administrator' },
+    ];
+    const app = await buildApp(true);
+    const res = await app.inject({ method: 'GET', url: '/platform/profile/permissions/v2' });
+    const [readOnly, developer, administrator] = (res.json() as Body).organizations.map(
+      (o) => o.permissions,
+    );
+    // read_only: reads and secrets, no writes, no audit log.
+    for (const id of ['projects_read', 'api_gateway_keys_secret_read', 'organizations_create'])
+      expect(readOnly).toContain(id);
+    for (const id of ['database_write', 'members_write', 'audit_logs_read'])
+      expect(readOnly).not.toContain(id);
+    // developer: project writes, not org administration.
+    for (const id of ['database_write', 'audit_logs_read', 'organization_projects_create'])
+      expect(developer).toContain(id);
+    for (const id of ['members_write', 'billing_write']) expect(developer).not.toContain(id);
+    expect(administrator).toHaveLength(103);
+    await app.close();
+  });
+
+  it('sad: zero-org operator → empty organizations, not a bare array', async () => {
+    memberships = [];
+    const app = await buildApp(true);
+    const res = await app.inject({ method: 'GET', url: '/platform/profile/permissions/v2' });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ organizations: [] });
+    await app.close();
+  });
+
+  it('sad: unauthenticated → 401', async () => {
+    const app = await buildApp(false);
+    const res = await app.inject({ method: 'GET', url: '/platform/profile/permissions/v2' });
+    expect(res.statusCode).toBe(401);
+    await app.close();
+  });
+});
+
+describe('GET /platform/projects/:ref/config/supavisor', () => {
+  const url = '/platform/projects/abcdefghijklmnopqrst/config/supavisor';
+
+  it('happy: a list whose primary entry is keyed by the project ref', async () => {
+    const app = await buildApp(true);
+    const res = await app.inject({ method: 'GET', url });
+    expect(res.statusCode).toBe(200);
+    // Studio does data.find((x) => x.identifier === ref).
+    const primary = (res.json() as any[]).find((x) => x.identifier === 'abcdefghijklmnopqrst');
+    expect(primary).toMatchObject({ database_type: 'PRIMARY', db_port: 6543, db_name: 'postgres' });
+    expect(primary.connectionString).toBe(primary.connection_string);
+    await app.close();
+  });
+
+  it('sad: unauthenticated → 401', async () => {
+    const app = await buildApp(false);
+    expect((await app.inject({ method: 'GET', url })).statusCode).toBe(401);
+    await app.close();
+  });
+});
+
+describe('profile disabled_features', () => {
+  it.each(['GET', 'POST'] as const)(
+    '%s hides Database > Pipelines: every replication route is a stub',
+    async (method) => {
+      const app = await buildApp(true);
+      const res = await app.inject({ method, url: '/platform/profile' });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().disabled_features).toContain('database:replication');
+      await app.close();
+    },
+  );
 });
