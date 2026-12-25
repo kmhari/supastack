@@ -75,13 +75,13 @@ Per-service guidance:
 
 ### 1b. Vendor images (pulled, pinned in `infra/docker-compose.yml`)
 
-| Service     | Image                      | Purpose                                                                                                            | Update caution                                                                                                                           |
-| ----------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `db`        | `postgres:16-alpine`       | Control-plane Postgres (Drizzle schema)                                                                            | Minor-tag bumps fine; **major version = pg_upgrade/dump-restore — do not just bump**                                                     |
-| `redis`     | `redis:7-alpine`           | BullMQ queues + revocation lists                                                                                   | Queue jobs in flight are durable; safe to bounce                                                                                         |
-| `auth`      | `supabase/gotrue:v2.186.0` | Control-plane dashboard auth                                                                                       | Same image is pinned in the per-project template — keep both in sync intentionally                                                       |
-| `supavisor` | `supabase/supavisor:2.7.4` | Top-level multi-tenant pooler (`pooler.<apex>:6543`)                                                               | Tenants re-reconciled by the daily pooler reconciler; verify with the active probe after bump                                            |
-| `caddy`     | `caddy:2.11-alpine`        | Edge TLS :80/:443 + on-demand TLS gate; boot config = bind-mounted `infra/Caddyfile`, runtime routes pushed by api | Stock image (:5432 SNI lives in the api's pg-edge-proxy, not Caddy); after recreate, re-push runtime routes via `/internal/caddy/reload` |
+| Service     | Image                       | Purpose                                                                                                            | Update caution                                                                                                                           |
+| ----------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `db`        | `postgres:16-alpine`        | Control-plane Postgres (Drizzle schema)                                                                            | Minor-tag bumps fine; **major version = pg_upgrade/dump-restore — do not just bump**                                                     |
+| `redis`     | `redis:7-alpine`            | BullMQ queues + revocation lists                                                                                   | Queue jobs in flight are durable; safe to bounce                                                                                         |
+| `auth`      | `supabase/gotrue:v2.200.0`  | Control-plane dashboard auth                                                                                       | Same image is pinned in the per-project template — keep both in sync intentionally                                                       |
+| `supavisor` | `supabase/supavisor:2.10.6` | Top-level multi-tenant pooler (`pooler.<apex>:6543`)                                                               | Tenants re-reconciled by the daily pooler reconciler; verify with the active probe after bump                                            |
+| `caddy`     | `caddy:2.11-alpine`         | Edge TLS :80/:443 + on-demand TLS gate; boot config = bind-mounted `infra/Caddyfile`, runtime routes pushed by api | Stock image (:5432 SNI lives in the api's pg-edge-proxy, not Caddy); after recreate, re-push runtime routes via `/internal/caddy/reload` |
 
 **Update procedure**
 
@@ -157,18 +157,18 @@ Template: `infra/supabase-template/docker-compose.yml`. At provision, `writeInst
 
 | Service     | Image                                                                            |
 | ----------- | -------------------------------------------------------------------------------- |
-| `studio`    | `${STUDIO_IMAGE}` → worker env, default `supabase/studio:2026.04.27-sha-5f60601` |
-| `kong`      | `kong/kong:3.9.1`                                                                |
-| `auth`      | `supabase/gotrue:v2.186.0`                                                       |
-| `rest`      | `postgrest/postgrest:v14.8`                                                      |
+| `studio`    | `${STUDIO_IMAGE}` → worker env, default `supabase/studio:2026.12.21-sha-0ceff90` |
+| `kong`      | `kong/kong:3.9.5`                                                                |
+| `auth`      | `supabase/gotrue:v2.200.0`                                                       |
+| `rest`      | `postgrest/postgrest:v14.18`                                                     |
 | `realtime`  | `supabase/realtime:v2.76.5`                                                      |
 | `storage`   | `supabase/storage-api:v1.60.10`                                                  |
 | `imgproxy`  | `darthsim/imgproxy:v3.30.1`                                                      |
 | `meta`      | `supabase/postgres-meta:v0.96.3`                                                 |
-| `functions` | `supabase/edge-runtime:v1.74.0`                                                  |
+| `functions` | `supabase/edge-runtime:v1.82.0`                                                  |
 | `analytics` | `supabase/logflare:1.36.1`                                                       |
 | `db`        | `supabase/postgres:15.8.1.085`                                                   |
-| `vector`    | `timberio/vector:0.53.0-alpine`                                                  |
+| `vector`    | `timberio/vector:0.62.0-alpine`                                                  |
 
 ### How versions actually work (important)
 
