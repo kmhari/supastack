@@ -260,7 +260,8 @@ ensure_env CONTROL_DB_PASSWORD       "$(openssl rand -base64 32 | tr -d '/+=$\\`
 ensure_env SUPASTACK_APEX            "$SUPASTACK_APEX"
 ensure_env SUPAVISOR_API_JWT_SECRET  "$(openssl rand -hex 32)"
 ensure_env SUPAVISOR_SECRET_KEY_BASE "$(openssl rand -hex 32)"
-ensure_env SUPAVISOR_VAULT_ENC_KEY   "$(openssl rand -hex 32)"
+# Supavisor uses this string itself as the AES-256-GCM key: exactly 32 bytes.
+ensure_env SUPAVISOR_VAULT_ENC_KEY   "$(openssl rand -hex 16)"
 ensure_env REDIS_PASSWORD            "$(openssl rand -hex 32)"
 
 # GOTRUE_JWT_SECRET — derived from the MASTER_KEY now in .env.
@@ -329,17 +330,17 @@ fi
 # tests/installer/instance-image-prewarm.test.ts.
 INSTANCE_IMAGES=(
   supabase/postgres:15.8.1.085
-  supabase/gotrue:v2.186.0
-  postgrest/postgrest:v14.8
+  supabase/gotrue:v2.200.0
+  postgrest/postgrest:v14.18
   supabase/realtime:v2.76.5
   supabase/storage-api:v1.60.10
-  supabase/edge-runtime:v1.74.0
+  supabase/edge-runtime:v1.82.0
   supabase/postgres-meta:v0.96.3
   supabase/logflare:1.36.1
-  supabase/studio:2026.04.27-sha-5f60601
-  kong/kong:3.9.1
+  supabase/studio:2026.12.21-sha-0ceff90
+  kong/kong:3.9.5
   darthsim/imgproxy:v3.30.1
-  timberio/vector:0.53.0-alpine
+  timberio/vector:0.62.0-alpine
 )
 info "Pulling ${#INSTANCE_IMAGES[@]} per-project Supabase images in parallel (needed for project creation)…"
 pull_pids=()

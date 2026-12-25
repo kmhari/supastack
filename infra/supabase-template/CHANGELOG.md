@@ -17,6 +17,16 @@ See per-service updates below for details.
 
 ---
 
+## [2026-12-25]
+
+Pin bumps to upstream self-hosted v0.8.7. New projects only: an existing project keeps its frozen copy of the template.
+
+- Kong `3.9.5`, Auth `v2.200.0`, PostgREST `v14.18`, Edge Runtime `v1.82.0`, Studio `2026.12.21-sha-0ceff90`, Vector `0.62.0-alpine`; control-plane Auth `v2.200.0` and Supavisor `2.10.6`
+- Vector: added `VECTOR_DANGEROUSLY_ALLOW_ENV_VAR_INTERPOLATION`, which `0.62` needs to read the Logflare token in `vector.yml`
+- Not taken: Realtime, Storage, Logflare, imgproxy and postgres-meta (migrations or major versions), Postgres 17, Envoy
+
+---
+
 ## [2026-05-27]
 
 ### Kong

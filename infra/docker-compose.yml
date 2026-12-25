@@ -67,7 +67,7 @@ services:
     # Same image as the per-instance template. Reached at /auth/v1/* via Caddy
     # (strip_path_prefix). JWT secret is HKDF-derived from MASTER_KEY — see
     # scripts/derive-gotrue-secret.mjs (populates GOTRUE_JWT_SECRET in infra/.env).
-    image: supabase/gotrue:v2.186.0
+    image: supabase/gotrue:v2.200.0
     restart: unless-stopped
     environment:
       GOTRUE_API_HOST: 0.0.0.0
@@ -263,7 +263,7 @@ services:
       # domain-agnostic by design). NOT the old locally-built supastack/studio —
       # that build is gone; a non-hub default here breaks provisioning on
       # pull-mode installs. Keep in sync with provision.ts's default.
-      STUDIO_IMAGE: ${STUDIO_IMAGE:-supabase/studio:2026.04.27-sha-5f60601}
+      STUDIO_IMAGE: ${STUDIO_IMAGE:-supabase/studio:2026.12.21-sha-0ceff90}
       # Feature 008 — worker pooler-reconciler needs to call supavisor admin API.
       SUPAVISOR_URL: http://supavisor:4000
       SUPAVISOR_API_JWT_SECRET: ${SUPAVISOR_API_JWT_SECRET:-}
@@ -331,8 +331,11 @@ services:
   # convention. Tenants are managed by the supastack api via supavisor's HTTP
   # admin API. See specs/005-postgres-public-endpoint/.
   supavisor:
-    image: supabase/supavisor:2.7.4
+    image: supabase/supavisor:2.10.6
     restart: unless-stopped
+    # The image's default command only starts the server. Without migrate the
+    # _supavisor tables never exist and every client connection is dropped.
+    command: ['/bin/sh', '-c', '/app/bin/migrate && /app/bin/server']
     depends_on:
       db:
         condition: service_healthy

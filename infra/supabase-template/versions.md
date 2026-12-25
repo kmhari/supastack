@@ -1,5 +1,14 @@
 # Docker Image Versions
 
+## 2026-12-25
+- kong/kong:3.9.5 (prev kong/kong:3.9.1)
+- supabase/gotrue:v2.200.0 (prev supabase/gotrue:v2.186.0)
+- postgrest/postgrest:v14.18 (prev postgrest/postgrest:v14.8)
+- supabase/edge-runtime:v1.82.0 (prev supabase/edge-runtime:v1.74.0)
+- timberio/vector:0.62.0-alpine (prev timberio/vector:0.53.0-alpine)
+- supabase/studio:2026.12.21-sha-0ceff90 (prev supabase/studio:2026.04.27-sha-5f60601)
+- supabase/supavisor:2.10.6 (prev supabase/supavisor:2.7.4)
+
 ## 2026-04-27
 - supabase/studio:2026.04.27-sha-5f60601 (prev supabase/studio:2026.04.08-sha-205cbe7)
 

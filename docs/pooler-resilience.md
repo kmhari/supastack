@@ -156,6 +156,20 @@ Recovery: run the reset endpoint, then trigger lifecycle "retry-provision".
 - **Self-contained worker**: the reconciler service in `apps/worker/src/services/pooler-reconciler.ts` inlines its own supavisor HTTP client + per-instance PG probe so worker doesn't depend on api. The api side just enqueues jobs + polls the `reconciler_runs` row.
 - **Active probe is authoritative for drift classification** — pattern-matching supavisor's error strings is unreliable across versions (`%DBConnection.ConnectionError{...}` doesn't say "28P01"). The reconciler always probes per-instance PG to confirm before flipping status to `pg_password_drift`.
 
+## Every pooled connection is dropped
+
+Two causes on installs made before 2026-12-25. Both show in `docker compose logs supavisor`.
+
+- `relation "_supavisor.users" does not exist`: Supavisor's migrations never ran. The
+  `supavisor` service now runs `/app/bin/migrate` before the server; pull the current
+  `infra/docker-compose.yml` and recreate the container.
+- `Unknown cipher or invalid key size` on `PUT /api/tenants/<ref>`: `SUPAVISOR_VAULT_ENC_KEY`
+  in `infra/.env` is 64 characters. Supavisor needs exactly 32. No tenant can have been
+  stored under the bad key, so replace it with `openssl rand -hex 16`, recreate
+  `supavisor`, then re-register each project:
+  `POST /api/v1/pooler/tenants/<ref>/re-register`. The reconciler does not retry a
+  tenant whose status is `failed`.
+
 ## Related
 
 - Pooler endpoint reference: `pooler.<apex>:6543`, username `postgres.<ref>` — see

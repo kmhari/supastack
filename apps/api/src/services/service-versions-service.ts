@@ -42,13 +42,13 @@ export const SERVICE_IMAGE_REPO: Record<string, string> = {
 /** Kept in sync with infra/supabase-template/docker-compose.yml via a drift test. */
 export const FALLBACK_TAGS: Record<string, string> = {
   db: '15.8.1.085',
-  auth: 'v2.186.0',
-  rest: 'v14.8',
+  auth: 'v2.200.0',
+  rest: 'v14.18',
   realtime: 'v2.76.5',
   storage: 'v1.60.10',
   meta: 'v0.96.3',
-  functions: 'v1.74.0',
-  kong: '3.9.1',
+  functions: 'v1.82.0',
+  kong: '3.9.5',
   analytics: '1.36.1',
   imgproxy: 'v3.30.1',
 };

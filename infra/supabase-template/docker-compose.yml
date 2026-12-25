@@ -68,7 +68,7 @@ services:
       - ./volumes/functions:/app/edge-functions:Z
 
   kong:
-    image: kong/kong:3.9.1
+    image: kong/kong:3.9.5
     restart: unless-stopped
     networks:
       default:
@@ -115,7 +115,7 @@ services:
     entrypoint: /home/kong/kong-entrypoint.sh
 
   auth:
-    image: supabase/gotrue:v2.186.0
+    image: supabase/gotrue:v2.200.0
     restart: unless-stopped
     healthcheck:
       test:
@@ -385,7 +385,7 @@ services:
       GOTRUE_HOOK_AFTER_USER_CREATED_ENABLED: "${GOTRUE_HOOK_AFTER_USER_CREATED_ENABLED:-false}"
 
   rest:
-    image: postgrest/postgrest:v14.8
+    image: postgrest/postgrest:v14.18
     restart: unless-stopped
     depends_on:
       db:
@@ -564,7 +564,7 @@ services:
       CRYPTO_KEY: ${PG_META_CRYPTO_KEY}
 
   functions:
-    image: supabase/edge-runtime:v1.74.0
+    image: supabase/edge-runtime:v1.82.0
     restart: unless-stopped
     volumes:
       - ./volumes/functions:/home/deno/functions:Z
@@ -708,7 +708,7 @@ services:
       ]
 
   vector:
-    image: timberio/vector:0.53.0-alpine
+    image: timberio/vector:0.62.0-alpine
     restart: unless-stopped
     volumes:
       - ./volumes/logs/vector.yml:/etc/vector/vector.yml:ro,z
@@ -731,6 +731,8 @@ services:
         condition: service_healthy
     environment:
       LOGFLARE_PUBLIC_ACCESS_TOKEN: ${LOGFLARE_PUBLIC_ACCESS_TOKEN}
+      # vector >= 0.62 ignores ${VAR} in vector.yml without this, and logs stop arriving
+      VECTOR_DANGEROUSLY_ALLOW_ENV_VAR_INTERPOLATION: "true"
     command:
       [
         "--config",
