@@ -412,9 +412,15 @@ services:
       ]
 
   realtime:
-    # This container name looks inconsistent but is correct because realtime constructs tenant id by parsing the subdomain
+    # Realtime builds its tenant id from the request's subdomain, and kong.yml
+    # routes to this host. Upstream sets it as container_name; a container name
+    # is host-wide, so here it is an alias on the project's own network.
     image: supabase/realtime:v2.76.5
     restart: unless-stopped
+    networks:
+      default:
+        aliases:
+          - realtime-dev.supabase-realtime
     depends_on:
       db:
         # Disable this if you are using an external Postgres database
