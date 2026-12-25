@@ -302,6 +302,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   app.get<RefP>('/v1/projects/:ref/network-restrictions', async (_req, reply) =>
     reply.send({
       entitlement: 'disallowed',
+      status: 'applied',
       config: { dbAllowedCidrs: [], dbAllowedCidrsReadReplicas: [] },
     }),
   );
@@ -309,7 +310,11 @@ export async function buildApp(): Promise<FastifyInstance> {
     reply.send(req.body ?? {}),
   );
   app.get<RefP>('/v1/projects/:ref/custom-hostname', async (_req, reply) =>
-    reply.send({ status: 'not_started', customHostname: null, data: {} }),
+    reply.send({
+      status: '1_not_started',
+      customHostname: null,
+      data: { success: true, errors: [], messages: [], result: { id: '', hostname: '' } },
+    }),
   );
   app.get<RefP>('/v1/projects/:ref/branches', async (_req, reply) => reply.send([]));
   app.get<RefP>('/v1/projects/:ref/read-replicas', async (_req, reply) => reply.send([]));
@@ -378,10 +383,21 @@ export async function buildApp(): Promise<FastifyInstance> {
     const secrets = decryptJson(row.encryptedSecrets, loadMasterKey()) as { jwtSecret: string };
     return reply.send({
       signing_keys: [{ algorithm: 'HS256', status: 'active', secret: secrets.jwtSecret }],
+      // upstream's name and entry shape; `signing_keys` above is the older one
+      keys: [
+        {
+          id: row.ref,
+          algorithm: 'HS256',
+          status: 'in_use',
+          public_jwk: null,
+          created_at: row.createdAt.toISOString(),
+          updated_at: row.updatedAt.toISOString(),
+        },
+      ],
     });
   });
   app.get<RefP>('/v1/projects/:ref/upgrade/status', async (_req, reply) =>
-    reply.send({ status: 'ready' }),
+    reply.send({ status: 'ready', databaseUpgradeStatus: null }),
   );
   app.get<RefP & { Querystring: { services?: string | string[] } }>(
     '/v1/projects/:ref/health',

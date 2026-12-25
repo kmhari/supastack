@@ -99,6 +99,6 @@ describe('orgToOrganization', () => {
     const row = { id: 'org-uuid-1', name: 'Acme Co' };
     const org = orgToOrganization(row as any);
     expect(() => OrganizationSchema.parse(org)).not.toThrow();
-    expect(org).toEqual({ id: 'org-uuid-1', name: 'Acme Co' });
+    expect(org).toEqual({ id: 'org-uuid-1', slug: 'org-uuid-1', name: 'Acme Co' });
   });
 });
