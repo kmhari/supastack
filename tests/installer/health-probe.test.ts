@@ -61,7 +61,12 @@ describe('install.sh — curl|bash one-liner (public repo)', () => {
   it('sg-docker re-exec only when $0 is a real file — piped installs have $0=bash', () => {
     // Unguarded `exec sg docker "$0 $*"` under curl|bash exec's a bare shell
     // instead of resuming the install.
-    expect(src).toMatch(/if \[\[ -f "\$0" \]\]; then\n\s+warn .*\n\s+exec sg docker "\$0 \$\*"/);
+    expect(src).toMatch(
+      /if \[\[ -f "\$0" \]\]; then\n\s+warn .*\n(\s+#.*\n)*\s+exec sg docker "bash \$0 \$\*"/,
+    );
+    // Sad: the bare `$0` form needs an execute bit, which `curl -o install.sh`
+    // + `bash install.sh` never sets — the re-exec died with exit 126.
+    expect(src).not.toMatch(/exec sg docker "\$0 /);
     expect(src).toMatch(/Log out and back in \(or run as root\)/);
   });
 
