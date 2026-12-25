@@ -47,6 +47,13 @@ export function instanceToProject(
     region: SUPASTACK_REGION,
     created_at: row.createdAt.toISOString(),
     status: STATUS_MAP[row.status] ?? 'UNKNOWN',
+    organization_slug: row.orgId,
+    database: {
+      host: `db.${row.ref}.${process.env.SUPASTACK_APEX ?? 'localhost'}`,
+      version: '15.8.1.085',
+      postgres_engine: '15',
+      release_channel: 'ga',
+    },
   };
 }
 
@@ -86,5 +93,5 @@ export function secretRowToListEntry(
 }
 
 export function orgToOrganization(row: Pick<OrgRow, 'id' | 'name'>): Organization {
-  return { id: row.id, name: row.name };
+  return { id: row.id, slug: row.id, name: row.name };
 }

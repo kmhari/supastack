@@ -34,7 +34,14 @@ export const postgrestConfigRoutes: FastifyPluginAsync = async (app) => {
     const secrets = row?.encryptedSecrets
       ? (decryptJson(row.encryptedSecrets, loadMasterKey()) as { jwtSecret?: string })
       : {};
-    return { ...config, jwt_secret: secrets.jwtSecret ?? '' };
+    return {
+      // upstream requires these; supastack does not manage the pool lifetimes
+      db_pool_acquisition_timeout: null,
+      db_pool_max_lifetime: null,
+      db_pool_max_idletime: null,
+      ...config,
+      jwt_secret: secrets.jwtSecret ?? '',
+    };
   });
 
   app.patch<{ Params: { ref: string }; Body: unknown }>('/projects/:ref/postgrest', async (req) => {

@@ -10,6 +10,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import { db, schema } from '@supastack/db';
 import { ManagementApiError } from '../../plugins/mgmt-api-errors.js';
 import { getProjectByRef } from '../../services/project-store.js';
+import { UPSTREAM_AUTH_CONFIG_DEFAULTS } from '../../services/upstream-auth-config-defaults.js';
 import { getConfig, getPlaintextConfig, patchConfig } from '../../services/runtime-config-store.js';
 
 export const authConfigRoutes: FastifyPluginAsync = async (app) => {
@@ -25,7 +26,7 @@ export const authConfigRoutes: FastifyPluginAsync = async (app) => {
     // GET is served from the persisted snapshot (or defaults). Project
     // state is informational only — paused projects still return their
     // last-known config (spec edge case).
-    return getConfig(req.params.ref, 'auth');
+    return { ...UPSTREAM_AUTH_CONFIG_DEFAULTS, ...(await getConfig(req.params.ref, 'auth')) };
   });
 
   app.get<{ Params: { ref: string } }>('/projects/:ref/config/auth/reveal', async (req) => {

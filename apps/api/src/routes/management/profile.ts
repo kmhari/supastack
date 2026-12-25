@@ -23,6 +23,7 @@ export const profileRoutes: FastifyPluginAsync = async (app) => {
     if (!rows[0]) {
       throw new ManagementApiError(404, 'User not found', 'not_found');
     }
-    return { id: rows[0].id, primary_email: rows[0].email };
+    const { id, email } = rows[0];
+    return { id, gotrue_id: id, primary_email: email, username: email.split('@')[0] };
   });
 };

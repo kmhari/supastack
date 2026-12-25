@@ -27,6 +27,13 @@ describe('instanceToProject', () => {
       region: 'supastack',
       created_at: '2026-01-01T00:00:00.000Z',
       status: 'ACTIVE_HEALTHY',
+      organization_slug: 'org-1',
+      database: {
+        host: `db.${base.ref}.${process.env.SUPASTACK_APEX ?? 'localhost'}`,
+        version: '15.8.1.085',
+        postgres_engine: '15',
+        release_channel: 'ga',
+      },
     });
   });
   it.each([
@@ -106,6 +113,10 @@ describe('secretRowToListEntry', () => {
 
 describe('orgToOrganization', () => {
   it('forwards id + name', () => {
-    expect(orgToOrganization({ id: 'o', name: 'Org' })).toEqual({ id: 'o', name: 'Org' });
+    expect(orgToOrganization({ id: 'o', name: 'Org' })).toEqual({
+      id: 'o',
+      slug: 'o',
+      name: 'Org',
+    });
   });
 });

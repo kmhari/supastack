@@ -23,7 +23,9 @@ import {
   type Role,
 } from '@supastack/shared';
 import { clampDataPlaneExp, mintApiToken } from '../services/api-tokens.js';
+import { ALL_ENTITLEMENTS } from '../services/entitlements.js';
 import { FGA_ROLE, fgaPermissionsForRole } from '../services/fga-permissions.js';
+import { STUDIO_AUTH_CONFIG_DEFAULTS } from '../services/upstream-auth-config-defaults.js';
 import { revokeCredentialsOnMemberRemoval } from '../services/credential-revocation.js';
 import { createOrganizationWithOwner } from '../services/org-store.js';
 import {
@@ -159,6 +161,28 @@ const AVAILABLE_PG_VERSIONS = {
   ],
 };
 
+/** The calendar month in unix seconds: there is no billing cycle, but Studio does date maths on one. */
+function billingPeriod() {
+  const now = new Date();
+  const start = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1) / 1000;
+  const end = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1) / 1000;
+  return { current_period_start: start, current_period_end: end, next_invoice_at: end };
+}
+
+const DISK_BYTES = 8589934592;
+function diskUtil(usedBytes: number) {
+  return {
+    usage_bytes: usedBytes,
+    total_bytes: DISK_BYTES,
+    timestamp: new Date().toISOString(),
+    metrics: {
+      fs_size_bytes: DISK_BYTES,
+      fs_used_bytes: usedBytes,
+      fs_avail_bytes: Math.max(DISK_BYTES - usedBytes, 0),
+    },
+  };
+}
+
 // audit_log is never pruned; Studio's type wants a number of days.
 const AUDIT_RETENTION_DAYS = 0;
 
@@ -197,6 +221,10 @@ function auditLogEntry(r: {
     created_at: r.createdAt.toISOString(),
   };
 }
+
+// Self-hosted has no billing, so every organization sits on the highest plan
+// and holds every entitlement (see services/entitlements.ts).
+const PLAN = { id: 'enterprise', name: 'Enterprise' } as const;
 
 export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
   // ── Feature flags ──────────────────────────────────────────────────────────
@@ -609,7 +637,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
 
   app.get('/platform/notifications/summary', async (req, reply) => {
     app.requireAuth(req);
-    return reply.send({ unread: 0 });
+    return reply.send({ unread: 0, unread_count: 0, has_warning: false, has_critical: false });
   });
 
   app.patch('/platform/notifications', async (req, reply) => {
@@ -647,6 +675,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
       .select({
         id: schema.organizations.id,
         name: schema.organizations.name,
+        createdAt: schema.organizations.createdAt,
         role: schema.organizationMembers.role,
       })
       .from(schema.organizations)
@@ -662,7 +691,10 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
       )
       .limit(1);
     if (!orgRow) return reply.status(404).send({ error: 'Organization not found' });
-    return reply.send(buildOrg(orgRow.id, orgRow.name, orgRow.role === 'owner'));
+    return reply.send({
+      ...buildOrg(orgRow.id, orgRow.name, orgRow.role === 'owner'),
+      created_at: orgRow.createdAt.toISOString(),
+    });
   });
 
   // ── New-project wizard endpoints ──────────────────────────────────────────
@@ -671,6 +703,8 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
     app.requireAuth(req);
     const LOCAL_REGION = {
       name: 'local',
+      code: 'local',
+      type: 'smartGroup',
       displayName: 'Local (Self-hosted)',
       country: 'Local',
       continent: 'Local',
@@ -678,7 +712,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
     };
     return reply.send({
       recommendations: {
-        smartGroup: { name: 'local', region: LOCAL_REGION },
+        smartGroup: { ...LOCAL_REGION, region: LOCAL_REGION },
         specific: [],
       },
       all: {
@@ -702,7 +736,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
     app.requireAuth(req);
     const { name } = req.body as { name?: string };
     if (!name?.trim()) return reply.status(400).send({ error: 'name required' });
-    return reply.send({ name, plan: 'free', is_valid: true });
+    return reply.send({ name, plan: PLAN.id, is_valid: true });
   });
 
   app.post('/platform/organizations/onboarding-survey', async (req, reply) => {
@@ -1055,7 +1089,8 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
       headers: fwdHeaders(req),
     });
     const body = resp.json<Record<string, unknown>>();
-    return reply.status(resp.statusCode).send(resp.statusCode < 300 ? toStudioKeys(body) : body);
+    if (resp.statusCode >= 300) return reply.status(resp.statusCode).send(body);
+    return reply.send({ ...STUDIO_AUTH_CONFIG_DEFAULTS, ...toStudioKeys(body) });
   });
 
   app.patch<RefParams>('/platform/auth/:ref/config', async (req, reply) => {
@@ -1105,7 +1140,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
   // Billing addons
   app.get<RefParams>('/platform/projects/:ref/billing/addons', async (req, reply) => {
     app.requireAuth(req);
-    return reply.send({ available_addons: [], selected_addons: [] });
+    return reply.send({ ref: req.params.ref, available_addons: [], selected_addons: [] });
   });
 
   // Storage config — persisted in project_config_snapshots (surface='storage')
@@ -1115,11 +1150,12 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
     fileSizeLimit: 52428800,
     migrationVersion: '1',
     databasePoolMode: 'transaction',
-    capabilities: { iceberg_catalog: false, list_v2: true },
+    capabilities: { iceberg_catalog: false, list_v2: true, object_versioning: false },
     external: { upstreamTarget: 'main' as const },
     features: {
       imageTransformation: { enabled: true },
       s3Protocol: { enabled: true },
+      purgeCache: { enabled: false },
       icebergCatalog: { enabled: false, maxCatalogs: 0, maxNamespaces: 0, maxTables: 0 },
       vectorBuckets: { enabled: false, maxBuckets: 0, maxIndexes: 0 },
     },
@@ -1137,7 +1173,14 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
       )
       .limit(1);
     if (rows[0]) {
-      return decryptJson<typeof STORAGE_CONFIG_DEFAULTS>(rows[0].payload, loadMasterKey());
+      const saved = decryptJson<typeof STORAGE_CONFIG_DEFAULTS>(rows[0].payload, loadMasterKey());
+      // A snapshot saved before a default existed lacks it: back-fill.
+      return {
+        ...STORAGE_CONFIG_DEFAULTS,
+        ...saved,
+        capabilities: { ...STORAGE_CONFIG_DEFAULTS.capabilities, ...saved.capabilities },
+        features: { ...STORAGE_CONFIG_DEFAULTS.features, ...saved.features },
+      };
     }
     return { ...STORAGE_CONFIG_DEFAULTS };
   }
@@ -1311,7 +1354,21 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
       url: `/v1/projects/${req.params.ref}/config/database/pgbouncer`,
       headers: fwdHeaders(req),
     });
-    return reply.status(resp.statusCode).send(resp.json<unknown>());
+    const body = resp.json<Record<string, unknown>>();
+    if (resp.statusCode >= 300) return reply.status(resp.statusCode).send(body);
+    const apex = process.env.SUPASTACK_APEX ?? '';
+    // The connection facts upstream's PgbouncerConfigResponse carries beside the pool settings.
+    return reply.send({
+      inserted_at: new Date().toISOString(),
+      db_dns_name: apex ? `pooler.${apex}` : 'localhost',
+      db_host: apex ? `pooler.${apex}` : 'localhost',
+      db_port: 6543,
+      db_user: 'postgres',
+      db_name: 'postgres',
+      ssl_enforced: false,
+      pgbouncer_enabled: true,
+      ...body,
+    });
   });
 
   app.patch<RefParams>('/platform/projects/:ref/config/pgbouncer', async (req, reply) => {
@@ -1546,6 +1603,13 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
       volume_percentage: 0,
       remaining_volume_size: 8,
       projected_size_increase_gb: 0,
+      attributes: {
+        type: 'gp3',
+        size_gb: 8,
+        iops: 3000,
+        throughput_mbps: 125,
+        throughput_mibps: 125,
+      },
     });
   });
 
@@ -1635,7 +1699,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
 
   app.get('/platform/integrations/github/repositories', async (req, reply) => {
     app.requireAuth(req);
-    return reply.send({ data: [] });
+    return reply.send({ data: [], repositories: [], partial_response_due_to_sso: false });
   });
 
   // Database backups
@@ -1676,8 +1740,10 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
       )
       .orderBy(desc(schema.backups.startedAt));
     return reply.send({
+      status: 'ok',
       backups: rows.map((r) => ({
         id: Number(r.seq ?? 0),
+        project_id: 0,
         inserted_at: r.startedAt.toISOString(),
         completed_at: r.completedAt?.toISOString() ?? null,
         size_bytes: Number(r.sizeBytes ?? 0),
@@ -1784,7 +1850,9 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
       .select({ count: sql<number>`count(*)::int` })
       .from(schema.sqlSnippets)
       .where(and(eq(schema.sqlSnippets.instanceRef, ref), eq(schema.sqlSnippets.ownerId, user.id)));
-    return reply.send({ count: rows[0]?.count ?? 0 });
+    const count = rows[0]?.count ?? 0;
+    // Snippets are private to their owner here; nothing is shared or favourited.
+    return reply.send({ count, private: count, shared: 0, favorites: 0 });
   });
 
   app.get<{ Params: { ref: string; id: string } }>(
@@ -2020,7 +2088,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
     });
   });
 
-  // Misc project stubs — key is always path.split('/').pop()
+  // Misc project stubs — keyed by the path after :ref/
   for (const path of [
     '/platform/projects/:ref/infra-monitoring',
     '/platform/projects/:ref/config/pgbouncer/status',
@@ -2033,13 +2101,12 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
       const stub: Record<string, unknown> = {
         'infra-monitoring': { data: [] },
         'config/pgbouncer/status': { active: true },
-        'config/secrets/update-status': { updating: false },
-        'notifications/advisor/exceptions': { result: [] },
+        'config/secrets/update-status': { updating: false, update_status: null },
+        'notifications/advisor/exceptions': { result: [], exceptions: [] },
         'load-balancers': [],
         settings: {},
       };
-      const key = path.split('/').pop()!;
-      return reply.send(stub[key] ?? {});
+      return reply.send(stub[path.split(':ref/')[1]!] ?? {});
     });
   }
 
@@ -2067,6 +2134,12 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
     return reply.send({
       initiated_at: inst.status === 'paused' ? inst.updatedAt.toISOString() : null,
       status: 'not_pausing',
+      // A paused project never expires here: it can always be restored.
+      can_restore: true,
+      max_days_till_restore_disabled: 90,
+      remaining_days_till_restore_disabled: null,
+      latest_downloadable_backup_id: null,
+      last_paused_on: inst.status === 'paused' ? inst.updatedAt.toISOString() : null,
     });
   });
 
@@ -2251,6 +2324,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
         role_ids: [ROLE_IDS[r.role as Role]],
         mfa_enabled: false,
         is_sso_user: false,
+        avatar_url: null,
         metadata: {},
       })),
     );
@@ -2274,7 +2348,9 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
   app.get<SlugParams>('/platform/organizations/:slug/billing/subscription', async (req, reply) => {
     app.requireAuth(req);
     return reply.send({
-      plan: { id: 'pro', name: 'Pro' },
+      ...billingPeriod(),
+      payment_method_type: 'none',
+      plan: PLAN,
       tier: 'tier_payg',
       billing_via_partner: false,
       usage_billing_enabled: true,
@@ -2286,7 +2362,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
   app.get<SlugParams>('/platform/organizations/:slug/billing/plans', async (req, reply) => {
     app.requireAuth(req);
     return reply.send({
-      plans: [{ id: 'pro', name: 'Pro', price: 0, change_type: 'none', is_current: true }],
+      plans: [{ ...PLAN, price: 0, change_type: 'none', is_current: true }],
     });
   });
 
@@ -2294,7 +2370,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
     '/platform/organizations/:slug/billing/credits/balance',
     async (req, reply) => {
       app.requireAuth(req);
-      return reply.send({ balance: 0 });
+      return reply.send({ balance: 0, total_balance_cents: 0, billing_via_partner: false });
     },
   );
 
@@ -2311,7 +2387,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
 
   app.get<SlugParams>('/platform/organizations/:slug/entitlements', async (req, reply) => {
     app.requireAuth(req);
-    return reply.send({ entitlements: [] });
+    return reply.send({ entitlements: ALL_ENTITLEMENTS });
   });
 
   app.get<SlugParams>('/platform/organizations/:slug/usage', async (req, reply) => {
@@ -2808,7 +2884,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
 
   app.get<RefParams>('/platform/projects/:ref/disk/custom-config', async (req, reply) => {
     app.requireAuth(req);
-    return reply.send({});
+    return reply.send({ growth_percent: null, min_increment_gb: null, max_size_gb: null });
   });
 
   app.post<RefParams>('/platform/projects/:ref/disk/custom-config', async (req, reply) => {
@@ -2824,10 +2900,9 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
         const res = await pgClient.query(`SELECT pg_database_size(current_database()) AS db_size`);
         return res.rows as Array<{ db_size: string }>;
       });
-      const usageBytes = Number(rows[0]?.db_size ?? 0);
-      return reply.send({ usage_bytes: usageBytes, total_bytes: 8589934592 });
+      return reply.send(diskUtil(Number(rows[0]?.db_size ?? 0)));
     } catch {
-      return reply.send({ usage_bytes: 0, total_bytes: 8589934592 });
+      return reply.send(diskUtil(0));
     }
   });
 
@@ -3015,7 +3090,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
 
   app.get<RefParams>('/platform/storage/:ref/archive', async (req, reply) => {
     app.requireAuth(req);
-    return reply.send({});
+    return reply.send({ fileUrl: '', file_url: '', archive_empty: true });
   });
 
   // ── Feedback — fire-and-forget, self-hosted has no feedback service ────────
@@ -3814,7 +3889,21 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
     '/platform/organizations/:slug/billing/invoices/upcoming',
     async (req, reply) => {
       app.requireAuth(req);
-      return reply.send({ total: 0, lines: [] });
+      const period = billingPeriod();
+      return reply.send({
+        total: 0,
+        lines: [],
+        subscription_id: '',
+        amount_total: 0,
+        customer_balance: 0,
+        currency: 'usd',
+        tax: null,
+        tax_status: 'not_applicable',
+        fixed_fees_billing_mode: 'in_advance',
+        billing_cycle_start: new Date(period.current_period_start * 1000).toISOString(),
+        billing_cycle_end: new Date(period.current_period_end * 1000).toISOString(),
+        upcomingInvoice: null,
+      });
     },
   );
 
@@ -3846,7 +3935,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
     '/platform/organizations/:slug/billing/subscription',
     async (req, reply) => {
       app.requireAuth(req);
-      return reply.send({ plan: { id: 'pro', name: 'Pro' } });
+      return reply.send({ plan: PLAN });
     },
   );
 
@@ -3854,7 +3943,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
     '/platform/organizations/:slug/billing/subscription/preview',
     async (req, reply) => {
       app.requireAuth(req);
-      return reply.send({ breakdown: [], plan: { id: 'pro', name: 'Pro' } });
+      return reply.send({ breakdown: [], plan: PLAN });
     },
   );
 
@@ -3886,7 +3975,15 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
     '/platform/organizations/:slug/customer',
     async (req, reply) => {
       app.requireAuth(req);
-      return reply.send({ billing_email: null, address: null });
+      return reply.send({
+        billing_email: null,
+        address: null,
+        email: '',
+        additional_emails: null,
+        balance: 0,
+        billing_via_partner: false,
+        tax_id: null,
+      });
     },
   );
 
@@ -3902,7 +3999,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
     '/platform/organizations/:slug/payments',
     async (req, reply) => {
       app.requireAuth(req);
-      return reply.send({ data: [] });
+      return reply.send({ data: [], defaultPaymentMethodId: null });
     },
   );
 
@@ -3956,7 +4053,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
   ] as const) {
     app.get(docPath, async (req, reply) => {
       app.requireAuth(req);
-      return reply.send({ signed: false, url: null });
+      return reply.send({ signed: false, url: null, fileUrl: '' });
     });
   }
 
@@ -4785,7 +4882,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
   app.get<RefParams>('/platform/projects/:ref/billing/subscription', async (req, reply) => {
     app.requireAuth(req);
     return reply.send({
-      plan: { id: 'free', name: 'Free', payment_method_type: null },
+      plan: { ...PLAN, payment_method_type: null },
       billing_via_partner: false,
       scheduled_plan_change: null,
       addons: [],
@@ -4801,7 +4898,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
     '/platform/projects/:ref/billing/subscription/preview',
     async (req, reply) => {
       app.requireAuth(req);
-      return reply.send({ breakdown: [], plan: { id: 'free', name: 'Free' } });
+      return reply.send({ breakdown: [], plan: PLAN });
     },
   );
 
@@ -4978,7 +5075,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
   app.get<RefParams>('/platform/projects/:ref/subscription', async (req, reply) => {
     app.requireAuth(req);
     return reply.send({
-      plan: { id: 'free', name: 'Free' },
+      plan: PLAN,
       billing_via_partner: false,
       addons: [],
     });
@@ -5796,6 +5893,10 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
   // ── Plans & features (cloud-only billing; self-hosted returns static free plan) ─
   app.get('/platform/plans/features', async (_req, reply) => {
     return reply.send({
+      free: {},
+      pro: {},
+      team: {},
+      enterprise: {},
       features: [
         { id: 'database', name: 'Database', included: true },
         { id: 'auth', name: 'Authentication', included: true },
@@ -5879,7 +5980,12 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
     '/platform/integrations/private-link/:slug',
     async (req, reply) => {
       app.requireAuth(req);
-      return reply.send({ enabled: false, endpoints: [] });
+      return reply.send({
+        enabled: false,
+        endpoints: [],
+        currentConfig: { enabled: false },
+        appliedSuccessfully: true,
+      });
     },
   );
 
@@ -5976,12 +6082,13 @@ function buildProject(
     cloud_provider: 'SUPASTACK',
     connectionString,
     db_host: apex || 'localhost',
-    dbVersion: '150009',
+    dbVersion: 'supabase-postgres-15.8.1.085', // the form Studio's version parser reads
     high_availability: false,
     id: inst.ref,
     infra_compute_size: 'nano',
     inserted_at: inst.insertedAt?.toISOString() ?? new Date().toISOString(),
     integration_source: null,
+    is_branch: false,
     is_branch_enabled: false,
     is_physical_backups_enabled: false,
     name: inst.name,
@@ -6000,6 +6107,7 @@ function buildProject(
       {
         cloud_provider: 'SUPASTACK',
         identifier: inst.ref,
+        type: 'PRIMARY',
         infra_compute_size: 'nano',
         inserted_at: inst.insertedAt?.toISOString() ?? new Date().toISOString(),
         region: 'local',
@@ -6022,7 +6130,11 @@ function buildOrg(id: string, name: string, isOwner: boolean) {
     organization_missing_address: false,
     organization_missing_tax_id: false,
     organization_requires_mfa: false,
-    plan: { id: 'pro', name: 'Pro' },
+    requires_indirect_tax_declaration: false,
+    organization_contacts: { security: null, abuse: null },
+    has_oriole_project: false,
+    is_trusted_partner: false,
+    plan: PLAN,
     restriction_data: null,
     restriction_status: null,
     stripe_customer_id: null,

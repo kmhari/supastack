@@ -471,7 +471,7 @@ describe('GET /platform/database/:ref/backups/downloadable-backups', () => {
     await app.close();
   });
 
-  it('no completed backups → {backups:[]}', async () => {
+  it('no completed backups → status ok, empty backups', async () => {
     h.dbQueue = [[]];
     const app = await buildApp();
     const res = await app.inject({
@@ -479,7 +479,7 @@ describe('GET /platform/database/:ref/backups/downloadable-backups', () => {
       url: `/platform/database/${REF}/backups/downloadable-backups`,
     });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ backups: [] });
+    expect(res.json()).toEqual({ status: 'ok', backups: [] });
     await app.close();
   });
 
@@ -798,7 +798,7 @@ describe('upstream response envelopes', () => {
       url: `/platform/organizations/${SLUG}/billing/plans`,
     });
     expect(res.json().plans).toEqual([
-      { id: 'pro', name: 'Pro', price: 0, change_type: 'none', is_current: true },
+      { id: 'enterprise', name: 'Enterprise', price: 0, change_type: 'none', is_current: true },
     ]);
     await app.close();
   });
@@ -901,5 +901,149 @@ describe('upstream response envelopes', () => {
       401,
     );
     await anon.close();
+  });
+});
+
+// Fields upstream's generated types mark required. Studio reads them without a
+// guard, so a missing one is a crash or a NaN on screen, not a blank.
+describe('required upstream fields', () => {
+  const SLUG = 'my-org';
+  const REQUIRED: Array<[string, string[]]> = [
+    ['/platform/notifications/summary', ['unread_count', 'has_warning', 'has_critical']],
+    [`/platform/projects/${REF}/billing/addons`, ['ref', 'available_addons', 'selected_addons']],
+    ['/platform/integrations/github/repositories', ['repositories', 'partial_response_due_to_sso']],
+    [`/platform/projects/${REF}/config/pgbouncer/status`, ['active']],
+    [`/platform/projects/${REF}/config/secrets/update-status`, ['update_status']],
+    [`/platform/projects/${REF}/notifications/advisor/exceptions`, ['exceptions']],
+    [
+      `/platform/projects/${REF}/disk/custom-config`,
+      ['growth_percent', 'min_increment_gb', 'max_size_gb'],
+    ],
+    [`/platform/storage/${REF}/archive`, ['fileUrl', 'file_url', 'archive_empty']],
+    [
+      `/platform/organizations/${SLUG}/billing/subscription`,
+      ['current_period_start', 'current_period_end', 'next_invoice_at', 'payment_method_type'],
+    ],
+    [
+      `/platform/organizations/${SLUG}/billing/credits/balance`,
+      ['total_balance_cents', 'billing_via_partner'],
+    ],
+    [
+      `/platform/organizations/${SLUG}/billing/invoices/upcoming`,
+      ['subscription_id', 'amount_total', 'currency', 'billing_cycle_start', 'billing_cycle_end'],
+    ],
+    [`/platform/organizations/${SLUG}/customer`, ['email', 'balance', 'billing_via_partner']],
+    [`/platform/organizations/${SLUG}/payments`, ['defaultPaymentMethodId']],
+    [`/platform/organizations/${SLUG}/documents/soc2-type-2-report`, ['fileUrl']],
+    [`/platform/integrations/private-link/${SLUG}`, ['currentConfig', 'appliedSuccessfully']],
+  ];
+
+  it.each(REQUIRED)('happy: GET %s carries its required fields', async (url, keys) => {
+    const app = await buildApp();
+    const res = await app.inject({ method: 'GET', url });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    for (const key of keys) expect(body, `${url} → ${key}`).toHaveProperty(key);
+    await app.close();
+  });
+
+  it.each(REQUIRED)('sad: GET %s unauthenticated → 401', async (url) => {
+    const app = await buildApp(false);
+    expect((await app.inject({ method: 'GET', url })).statusCode).toBe(401);
+    await app.close();
+  });
+
+  it('happy: disk carries its volume attributes', async () => {
+    h.dbQueue = [[{ ref: REF }]];
+    const app = await buildApp();
+    const res = await app.inject({ method: 'GET', url: `/platform/projects/${REF}/disk` });
+    expect(res.json().attributes).toMatchObject({ type: 'gp3', size_gb: 8 });
+    await app.close();
+  });
+
+  it('sad: disk for an unknown project → 404', async () => {
+    h.dbQueue = [[]];
+    const app = await buildApp();
+    const res = await app.inject({ method: 'GET', url: `/platform/projects/${REF}/disk` });
+    expect(res.statusCode).toBe(404);
+    await app.close();
+  });
+
+  // public by design: the pricing table loads before sign-in
+  it('happy: plan features carries one object per plan', async () => {
+    const app = await buildApp(false);
+    const res = await app.inject({ method: 'GET', url: '/platform/plans/features' });
+    expect(res.json()).toMatchObject({ free: {}, pro: {}, team: {}, enterprise: {} });
+    await app.close();
+  });
+
+  it('happy: the billing period is a real month, so "days left" is not negative', async () => {
+    const app = await buildApp();
+    const res = await app.inject({
+      method: 'GET',
+      url: `/platform/organizations/${SLUG}/billing/subscription`,
+    });
+    const { current_period_start: start, current_period_end: end } = res.json();
+    const now = Date.now() / 1000;
+    expect(start).toBeLessThanOrEqual(now);
+    expect(end).toBeGreaterThan(now);
+    await app.close();
+  });
+
+  it('happy: paused project → pause status carries the restore fields', async () => {
+    h.dbQueue = [[{ status: 'paused', updatedAt: new Date('2026-01-01T00:00:00Z') }]];
+    const app = await buildApp();
+    const res = await app.inject({ method: 'GET', url: `/platform/projects/${REF}/pause/status` });
+    expect(res.json()).toMatchObject({
+      can_restore: true,
+      remaining_days_till_restore_disabled: null,
+      last_paused_on: '2026-01-01T00:00:00.000Z',
+    });
+    await app.close();
+  });
+});
+
+describe('every organization is on the highest plan', () => {
+  const SLUG = 'my-org';
+
+  it('happy: the subscription reports enterprise', async () => {
+    const app = await buildApp();
+    const res = await app.inject({
+      method: 'GET',
+      url: `/platform/organizations/${SLUG}/billing/subscription`,
+    });
+    expect(res.json().plan).toEqual({ id: 'enterprise', name: 'Enterprise' });
+    await app.close();
+  });
+
+  it('happy: every entitlement is granted, in the three upstream config shapes', async () => {
+    const app = await buildApp();
+    const res = await app.inject({
+      method: 'GET',
+      url: `/platform/organizations/${SLUG}/entitlements`,
+    });
+    expect(res.statusCode).toBe(200);
+    const list = res.json().entitlements as Array<Record<string, any>>;
+    const byKey = new Map(list.map((e) => [e.feature.key, e]));
+    expect(byKey.size).toBe(list.length); // no duplicate keys
+    expect(list.every((e) => e.hasAccess === true && e.config.enabled === true)).toBe(true);
+    expect(byKey.get('backup.restore_to_new_project')).toMatchObject({ type: 'boolean' });
+    expect(byKey.get('realtime.max_concurrent_users')?.config).toMatchObject({ unlimited: true });
+    expect(byKey.get('backup.retention_days')?.config).toMatchObject({
+      unlimited: false,
+      value: 30,
+    });
+    expect(byKey.get('auth.hooks')?.config.set).toContain('HOOK_CUSTOM_ACCESS_TOKEN');
+    await app.close();
+  });
+
+  it('sad: entitlements unauthenticated → 401', async () => {
+    const app = await buildApp(false);
+    const res = await app.inject({
+      method: 'GET',
+      url: `/platform/organizations/${SLUG}/entitlements`,
+    });
+    expect(res.statusCode).toBe(401);
+    await app.close();
   });
 });

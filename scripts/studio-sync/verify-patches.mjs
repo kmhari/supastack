@@ -36,8 +36,13 @@ const MAIN_BRANCH = 'master';
 const EXPECTED_PATCH_FILES = [
   'SUPASTACK-PATCHES.md',
   'apps/studio/components/interfaces/Account/Security/ChangeEmailAddress.tsx',
+  'apps/studio/components/interfaces/Billing/Payment/AddNewPaymentMethodModal.tsx',
+  'apps/studio/components/interfaces/Organization/BillingSettings/CreditCodeRedemption.tsx',
+  'apps/studio/components/interfaces/Organization/BillingSettings/CreditTopUp.tsx',
+  'apps/studio/components/interfaces/Organization/BillingSettings/Subscription/PaymentMethodSelection.tsx',
   'apps/studio/components/interfaces/SignIn/ForgotPasswordWizard.tsx',
   'apps/studio/components/interfaces/SignIn/SignInForm.tsx',
+  'apps/studio/routes/_app/new/index.tsx',
   'packages/common/enabled-features/enabled-features.json',
 ];
 
@@ -250,9 +255,9 @@ let resolvedFlags = null;
     const src = show(ref, file);
     if (src === null) continue;
 
-    // `useRef<HCaptcha>(null)` is a type parameter, not a render. Drop those
+    // `useRef<HCaptcha>(null)` / `useState<HCaptcha | null>` are type parameters, not renders. Drop those
     // before counting, or every file reads as one widget short of its guards.
-    const jsx = src.replace(/useRef<HCaptcha>/g, '');
+    const jsx = src.replace(/use(Ref|State)<HCaptcha[^>]*>/g, '');
     const renders = (jsx.match(/<HCaptcha[\s/>]/g) ?? []).length;
     if (!renders) continue;
 

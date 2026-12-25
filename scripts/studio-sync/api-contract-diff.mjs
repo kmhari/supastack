@@ -723,22 +723,26 @@ const kindOf = (v) =>
 
 function mismatches(body, leaves) {
   const found = new Set();
-  const walk = (v, segs, at) => {
+  const walk = (v, segs, at, type) => {
     // A null where upstream has an object is common and usually declared nullable.
     if (!segs.length || v === null || v === undefined) return;
     const [seg, ...rest] = segs;
     if (seg === '[]') {
       if (!Array.isArray(v)) return void found.add(`${at}: expected a list, got ${kindOf(v)}`);
-      return v.slice(0, 3).forEach((el) => walk(el, rest, `${at}[]`));
+      return v.slice(0, 3).forEach((el) => walk(el, rest, `${at}[]`, type));
     }
     if (seg.startsWith('[')) return; // index signature: any key satisfies it
     if (typeof v !== 'object' || Array.isArray(v))
       return void found.add(`${at}: expected an object, got ${kindOf(v)}`);
     const name = seg.replace(/\?$/, '');
-    if (name in v) walk(v[name], rest, `${at}.${name}`);
-    else if (name === seg) found.add(`${at}.${name}: missing, upstream requires it`);
+    if (name in v) walk(v[name], rest, `${at}.${name}`, type);
+    else if (name === seg) {
+      // The leaf's own type when the missing field is the leaf; else its container.
+      const want = !rest.length ? type : rest[0] === '[]' ? 'list' : 'object';
+      found.add(`${at}.${name}: missing, upstream requires it (${want})`);
+    }
   };
-  for (const l of leaves) walk(body, l.segs.slice(JSON_200.length), 'body');
+  for (const l of leaves) walk(body, l.segs.slice(JSON_200.length), 'body', l.text);
   return [...found];
 }
 

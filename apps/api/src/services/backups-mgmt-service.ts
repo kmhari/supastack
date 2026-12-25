@@ -65,6 +65,7 @@ export async function listBackupsForCli(ref: string): Promise<BackupsListRespons
       inserted_at: r.insertedAt.toISOString(),
       status: r.status === 'completed' ? 'COMPLETED' : r.status === 'failed' ? 'FAILED' : 'MISSING',
       kind: 'physical_backup',
+      is_physical_backup: true,
       size_bytes: r.sizeBytes ?? null,
     })),
     physical_backup_data: {

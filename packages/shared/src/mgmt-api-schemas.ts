@@ -43,6 +43,7 @@ export type ErrorEnvelope = z.infer<typeof ErrorEnvelope>;
 export const ProfileSchema = z.object({
   id: z.string().uuid(),
   primary_email: z.string().email(),
+  gotrue_id: z.string().optional(),
   username: z.string().optional(),
 });
 export type Profile = z.infer<typeof ProfileSchema>;
@@ -50,6 +51,7 @@ export type Profile = z.infer<typeof ProfileSchema>;
 // ─── Organization (GET /v1/organizations) ──────────────────────────────────
 export const OrganizationSchema = z.object({
   id: z.string(),
+  slug: z.string().optional(),
   name: z.string(),
 });
 export type Organization = z.infer<typeof OrganizationSchema>;
@@ -71,6 +73,15 @@ export const ProjectSchema = z.object({
   region: z.string(),
   created_at: z.string(),
   status: ProjectStatus,
+  organization_slug: z.string().optional(),
+  database: z
+    .object({
+      host: z.string(),
+      version: z.string(),
+      postgres_engine: z.string(),
+      release_channel: z.string(),
+    })
+    .optional(),
 });
 export type Project = z.infer<typeof ProjectSchema>;
 

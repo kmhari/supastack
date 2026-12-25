@@ -24,7 +24,22 @@ export const realtimeConfigRoutes: FastifyPluginAsync = async (app) => {
         ref: req.params.ref,
       });
     }
-    return getConfig(req.params.ref, 'realtime');
+    return {
+      // upstream requires every key; null means "not set, realtime's own default"
+      private_only: null,
+      connection_pool: null,
+      postgres_changes_pool: null,
+      max_events_per_second: null,
+      max_bytes_per_second: null,
+      max_channels_per_client: null,
+      max_joins_per_second: null,
+      max_presence_events_per_second: null,
+      max_payload_size_in_kb: null,
+      suspend: null,
+      presence_enabled: true,
+      admin_suspended_at: null,
+      ...(await getConfig(req.params.ref, 'realtime')),
+    };
   });
 
   app.patch<{ Params: { ref: string }; Body: unknown }>(
