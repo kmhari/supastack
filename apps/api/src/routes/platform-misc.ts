@@ -23,6 +23,7 @@ import {
   type Role,
 } from '@supastack/shared';
 import { clampDataPlaneExp, mintApiToken } from '../services/api-tokens.js';
+import { FGA_ROLE, fgaPermissionsForRole } from '../services/fga-permissions.js';
 import { revokeCredentialsOnMemberRemoval } from '../services/credential-revocation.js';
 import { createOrganizationWithOwner } from '../services/org-store.js';
 import {
@@ -144,6 +145,59 @@ async function emitConsentAudit(
   }
 }
 
+// One entry: the per-project template pins a single Postgres image.
+// `displayName` / `postgresVersion` predate upstream's field names and stay.
+const AVAILABLE_PG_VERSIONS = {
+  available_versions: [
+    {
+      version: '15.8.1.085',
+      release_channel: 'ga',
+      postgres_engine: '15',
+      displayName: 'PostgreSQL 15',
+      postgresVersion: '15.8.1.085',
+    },
+  ],
+};
+
+// audit_log is never pruned; Studio's type wants a number of days.
+const AUDIT_RETENTION_DAYS = 0;
+
+const PROJECT_TARGET_KINDS = new Set(['instance', 'supabase_instance', 'project']);
+
+/**
+ * An audit_log row in upstream's `AuditLogsResponse` entry shape, which Studio's
+ * table reads (`request_id` as the row id, `timestamp` in MICROseconds,
+ * `action.name`, `actor.email`). We record an action name, not the HTTP
+ * exchange, so method/route are empty. The flat fields are the older shape,
+ * kept for anything still reading them.
+ */
+function auditLogEntry(r: {
+  id: number | bigint;
+  action: string;
+  actorUserId: string | null;
+  actorEmail?: string | null;
+  targetKind: string | null;
+  targetId: string | null;
+  payload: unknown;
+  createdAt: Date;
+}) {
+  return {
+    request_id: String(r.id),
+    timestamp: r.createdAt.getTime() * 1000,
+    project_ref: r.targetKind && PROJECT_TARGET_KINDS.has(r.targetKind) ? r.targetId : null,
+    organization_slug: r.targetKind === 'org' ? r.targetId : null,
+    action: { name: r.action, method: '', route: '', status: 200, metadata: r.payload ?? null },
+    actor: { token_type: 'user', user_id: r.actorUserId, email: r.actorEmail ?? null },
+    id: String(r.id),
+    actor_id: r.actorUserId,
+    actor_email: r.actorEmail ?? null,
+    target_kind: r.targetKind,
+    target_id: r.targetId,
+    metadata: r.payload,
+    created_at: r.createdAt.toISOString(),
+  };
+}
+
 export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
   // ── Feature flags ──────────────────────────────────────────────────────────
   app.get('/platform/telemetry/feature-flags', async (_req, reply) => {
@@ -214,6 +268,9 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
         'billing:invoices',
         'billing:payment_methods',
         'projects:transfer',
+        // Every /platform/replication/* route below is a stub (no ETL backend),
+        // and Studio's Pipelines page throws on their shapes — hide the page.
+        'database:replication',
       ],
       auth0_id: `supastack|${id}`,
       first_name: '',
@@ -247,6 +304,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
         'billing:invoices',
         'billing:payment_methods',
         'projects:transfer',
+        'database:replication',
       ],
       auth0_id: `supastack|${id}`,
       first_name: '',
@@ -295,6 +353,29 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
         condition: null,
       })),
     );
+  });
+
+  // The same answer in the shape Studio reads since upstream moved to FGA:
+  // ids per org, checked with `includes()`. `projects: []` is enough — an org's
+  // permissions apply to every project in it.
+  app.get('/platform/profile/permissions/v2', async (req, reply) => {
+    const user = app.requireAuth(req);
+    const memberships = await db()
+      .select({
+        orgId: schema.organizationMembers.organizationId,
+        role: schema.organizationMembers.role,
+      })
+      .from(schema.organizationMembers)
+      .where(eq(schema.organizationMembers.userId, user.id));
+
+    return reply.send({
+      organizations: memberships.map((m) => ({
+        slug: m.orgId,
+        role: FGA_ROLE[m.role],
+        permissions: fgaPermissionsForRole(m.role),
+        projects: [],
+      })),
+    });
   });
 
   // Access tokens (PATs) — feature 084 US2. Backed by the real `api_tokens`
@@ -511,16 +592,12 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
         .select({ count: sql<number>`count(*)::int` })
         .from(schema.auditLog)
         .where(eq(schema.auditLog.actorUserId, user.id));
-      const result = rows.map((r) => ({
-        id: String(r.id),
-        action: r.action,
-        actor_id: user.id,
-        target_kind: r.targetKind,
-        target_id: r.targetId,
-        metadata: r.payload,
-        created_at: r.createdAt.toISOString(),
-      }));
-      return reply.send({ result, count: countRow?.count ?? result.length });
+      const result = rows.map((r) => auditLogEntry({ ...r, actorUserId: user.id }));
+      return reply.send({
+        result,
+        count: countRow?.count ?? result.length,
+        retention_period: AUDIT_RETENTION_DAYS,
+      });
     },
   );
 
@@ -616,14 +693,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
     '/platform/organizations/:slug/available-versions',
     async (req, reply) => {
       app.requireAuth(req);
-      return reply.send([
-        {
-          postgres_engine: 'postgres',
-          release_channel: 'ga',
-          displayName: 'PostgreSQL 15',
-          postgresVersion: '15.8.1.085',
-        },
-      ]);
+      return reply.send(AVAILABLE_PG_VERSIONS);
     },
   );
 
@@ -1937,8 +2007,9 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
       .from(schema.organizationMembers)
       .innerJoin(schema.users, eq(schema.users.id, schema.organizationMembers.userId))
       .where(eq(schema.organizationMembers.organizationId, inst.orgId!));
-    return reply.send(
-      rows.map((r) => ({
+    return reply.send({
+      members: rows.map((r) => ({
+        user_id: r.gotrueId,
         gotrue_id: r.gotrueId,
         primary_email: r.email,
         username: r.email.split('@')[0],
@@ -1946,7 +2017,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
         mfa_enabled: false,
         is_sso_user: false,
       })),
-    );
+    });
   });
 
   // Misc project stubs — key is always path.split('/').pop()
@@ -2048,30 +2119,12 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
   });
 
   // Completed backups available for physical restore — real data from backups table
+  // The Postgres versions a paused project can be restored onto. (This used to
+  // return the project's completed backups, a misreading of the route; those
+  // are served by /platform/database/:ref/backups.)
   app.get<RefParams>('/platform/projects/:ref/restore/versions', async (req, reply) => {
     app.requireAuth(req);
-    const rows = await db()
-      .select({
-        seq: schema.backups.seq,
-        startedAt: schema.backups.startedAt,
-        completedAt: schema.backups.completedAt,
-        sizeBytes: schema.backups.sizeBytes,
-      })
-      .from(schema.backups)
-      .where(
-        and(eq(schema.backups.instanceRef, req.params.ref), eq(schema.backups.status, 'completed')),
-      )
-      .orderBy(desc(schema.backups.startedAt));
-    return reply.send(
-      rows.map((r) => ({
-        id: Number(r.seq ?? 0),
-        inserted_at: r.startedAt.toISOString(),
-        completed_at: r.completedAt?.toISOString() ?? null,
-        size_bytes: r.sizeBytes ?? null,
-        isPhysicalBackup: true,
-        status: 'COMPLETED',
-      })),
-    );
+    return reply.send(AVAILABLE_PG_VERSIONS);
   });
 
   // Daily request/error counts — aggregate audit log events by day (last 30 days)
@@ -2232,7 +2285,9 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
 
   app.get<SlugParams>('/platform/organizations/:slug/billing/plans', async (req, reply) => {
     app.requireAuth(req);
-    return reply.send([{ id: 'pro', name: 'Pro' }]);
+    return reply.send({
+      plans: [{ id: 'pro', name: 'Pro', price: 0, change_type: 'none', is_current: true }],
+    });
   });
 
   app.get<SlugParams>(
@@ -2306,17 +2361,12 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
         .select({ count: sql<number>`count(*)::int` })
         .from(schema.auditLog)
         .where(targetFilter);
-      const result = rows.map((r) => ({
-        id: String(r.id),
-        action: r.action,
-        actor_id: r.actorUserId,
-        actor_email: r.actorEmail,
-        target_kind: r.targetKind,
-        target_id: r.targetId,
-        metadata: r.payload,
-        created_at: r.createdAt.toISOString(),
-      }));
-      return reply.send({ result, count: countRow?.count ?? result.length });
+      const result = rows.map((r) => auditLogEntry(r));
+      return reply.send({
+        result,
+        count: countRow?.count ?? result.length,
+        retention_period: AUDIT_RETENTION_DAYS,
+      });
     },
   );
 
@@ -2347,17 +2397,17 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
     });
   });
 
-  for (const path of [
-    '/platform/organizations/:slug/sso',
-    '/platform/organizations/:slug/apps',
-    '/platform/organizations/:slug/apps/installations',
-    '/platform/organizations/:slug/oauth/apps',
-    '/platform/organizations/:slug/members/reached-free-project-limit',
+  // Empty collections, each in the envelope upstream gives it.
+  for (const [path, empty] of [
+    ['/platform/organizations/:slug/sso', []],
+    ['/platform/organizations/:slug/apps', { apps: [] }],
+    ['/platform/organizations/:slug/apps/installations', { installations: [] }],
+    ['/platform/organizations/:slug/oauth/apps', []],
+    ['/platform/organizations/:slug/members/reached-free-project-limit', []],
   ] as const) {
     app.get(path, async (req, reply) => {
       app.requireAuth(req);
-      // Studio expects an array of MemberWithFreeProjectLimit, not an object
-      return path.includes('free-project-limit') ? reply.send([]) : reply.send([]);
+      return reply.send(empty);
     });
   }
 
@@ -2897,7 +2947,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
 
   app.get<RefParams>('/platform/storage/:ref/vector-buckets', async (req, reply) => {
     app.requireAuth(req);
-    return reply.send([]);
+    return reply.send({ vectorBuckets: [] });
   });
 
   app.post<RefParams>('/platform/storage/:ref/vector-buckets', async (req, reply) => {
@@ -2931,7 +2981,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
 
   app.get<RefParams>('/platform/storage/:ref/analytics-buckets', async (req, reply) => {
     app.requireAuth(req);
-    return reply.send([]);
+    return reply.send({ data: [] });
   });
 
   app.post<RefParams>('/platform/storage/:ref/analytics-buckets', async (req, reply) => {
@@ -3088,7 +3138,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
   // Sources
   app.get<RefParams>('/platform/replication/:ref/sources', async (req, reply) => {
     app.requireAuth(req);
-    return reply.send([]);
+    return reply.send({ sources: [] });
   });
 
   app.get<ReplicationSourceParams>(
@@ -3127,7 +3177,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
   // Destinations — /validate must be registered before /:id
   app.get<RefParams>('/platform/replication/:ref/destinations', async (req, reply) => {
     app.requireAuth(req);
-    return reply.send([]);
+    return reply.send({ destinations: [] });
   });
 
   app.post<RefParams>('/platform/replication/:ref/destinations/validate', async (req, reply) => {
@@ -3159,7 +3209,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
   // Pipelines — /validate must be registered before /:id
   app.get<RefParams>('/platform/replication/:ref/pipelines', async (req, reply) => {
     app.requireAuth(req);
-    return reply.send([]);
+    return reply.send({ pipelines: [] });
   });
 
   app.post<RefParams>('/platform/replication/:ref/pipelines/validate', async (req, reply) => {
@@ -3438,14 +3488,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
   // Organization available Postgres versions
   app.get<SlugParams>('/platform/organizations/:slug/available-versions', async (req, reply) => {
     app.requireAuth(req);
-    return reply.send([
-      {
-        postgres_engine: 'postgres',
-        release_channel: 'ga',
-        displayName: 'PostgreSQL 15',
-        postgresVersion: '15.8.1.085',
-      },
-    ]);
+    return reply.send(AVAILABLE_PG_VERSIONS);
   });
 
   // Org billing mutations — no-op for self-hosted
@@ -3883,7 +3926,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
     '/platform/organizations/:slug/tax-ids',
     async (req, reply) => {
       app.requireAuth(req);
-      return reply.send([]);
+      return reply.send({ tax_id: null });
     },
   );
 
@@ -4191,18 +4234,29 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
   app.get<RefParams>('/platform/projects/:ref/config/supavisor', async (req, reply) => {
     app.requireAuth(req);
     const apex = process.env.SUPASTACK_APEX ?? '';
-    return reply.send({
-      db_host: apex ? `pooler.${apex}` : 'localhost',
-      db_port: 6543,
-      db_user: 'postgres',
-      pool_mode: 'transaction',
-      default_pool_size: 15,
-      max_client_conn: 200,
-      ignore_startup_parameters: 'extra_float_digits',
-      connection_string: apex
-        ? `postgresql://postgres.${req.params.ref}:[YOUR-PASSWORD]@pooler.${apex}:6543/postgres`
-        : `postgresql://postgres@localhost:6543/postgres`,
-    });
+    const connectionString = apex
+      ? `postgresql://postgres.${req.params.ref}:[YOUR-PASSWORD]@pooler.${apex}:6543/postgres`
+      : `postgresql://postgres@localhost:6543/postgres`;
+    // Upstream's shape is one entry per database, and Studio picks the primary
+    // with `data.find((x) => x.identifier === ref)` — a bare object crashes
+    // Database > Settings.
+    return reply.send([
+      {
+        identifier: req.params.ref,
+        database_type: 'PRIMARY',
+        is_using_scram_auth: true,
+        db_host: apex ? `pooler.${apex}` : 'localhost',
+        db_port: 6543,
+        db_user: 'postgres',
+        db_name: 'postgres',
+        pool_mode: 'transaction',
+        default_pool_size: 15,
+        max_client_conn: 200,
+        ignore_startup_parameters: 'extra_float_digits',
+        connection_string: connectionString,
+        connectionString,
+      },
+    ]);
   });
 
   app.get<{ Params: { ref: string; template: string } }>(
@@ -4313,12 +4367,21 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
 
   app.get<RefParams>('/platform/database/:ref/clone', async (req, reply) => {
     app.requireAuth(req);
-    return reply.send([]);
+    return reply.send({
+      region: 'local',
+      walg_enabled: false,
+      pitr_enabled: false,
+      backups: [],
+      physicalBackupData: {},
+      target_compute_size: 'nano',
+      target_volume_size_gb: 0,
+    });
   });
 
   app.get<RefParams>('/platform/database/:ref/clone/status', async (req, reply) => {
     app.requireAuth(req);
-    return reply.send({ status: 'idle' });
+    // Studio's restore-to-new-project page calls clones.some() unguarded.
+    return reply.send({ id: 0, ref: req.params.ref, clones: [], status: 'idle' });
   });
 
   app.get<ReplicationDestParams>(
@@ -5775,7 +5838,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
     '/platform/integrations/vercel/connections/project/:ref',
     async (req, reply) => {
       app.requireAuth(req);
-      return reply.send([]);
+      return reply.send({ integrations: [], marketplace_integrations: [] });
     },
   );
 

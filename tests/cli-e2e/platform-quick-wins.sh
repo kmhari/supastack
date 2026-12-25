@@ -2,7 +2,7 @@
 #
 # E2E: validates three stub→real platform endpoint conversions
 #
-#  1. GET /platform/projects/:ref/restore/versions  — completed backups array
+#  1. GET /platform/projects/:ref/restore/versions  — {available_versions:[...]}
 #  2. GET /platform/projects/:ref/daily-stats       — {data:[...]} aggregate
 #  3. GET /platform/organizations/:slug/available-versions — non-empty versions list
 #
@@ -42,24 +42,11 @@ STATUS=$(curl -sk -o /dev/null -w '%{http_code}' "${AUTH[@]}" \
 ok "restore-versions-200" 200 "$STATUS"
 
 BODY=$(curl -sk "${AUTH[@]}" "${PLATFORM}/projects/${SUPASTACK_PROJECT_REF}/restore/versions")
-IS_ARRAY=$(printf '%s' "$BODY" | jq 'if type == "array" then "yes" else "no" end' -r 2>/dev/null || echo no)
-ok "restore-versions-array" yes "$IS_ARRAY"
-
-# If any backups exist, check the shape
-COUNT=$(printf '%s' "$BODY" | jq 'length' 2>/dev/null || echo 0)
-if [ "$COUNT" -gt 0 ]; then
-  echo "==> [1b] checking backup entry shape ($COUNT entries)"
-  MALFORMED=$(printf '%s' "$BODY" | jq \
-    '[.[] | select((.id | type) != "number" or (.isPhysicalBackup | type) != "boolean" or (.status | type) != "string")] | length' \
-    2>/dev/null || echo 1)
-  ok "restore-versions-shape" 0 "$MALFORMED"
-  HAS_COMPLETED=$(printf '%s' "$BODY" | jq '[.[] | select(.status == "COMPLETED")] | length > 0' -r 2>/dev/null || echo false)
-  ok "restore-versions-completed" true "$HAS_COMPLETED"
-else
-  echo "==> [1b] SKIP: no completed backups yet (run a backup first)"
-  echo "[quick-wins] restore-versions-shape STATUS=SKIP"; PASS=$((PASS+1))
-  echo "[quick-wins] restore-versions-completed STATUS=SKIP"; PASS=$((PASS+1))
-fi
+# Upstream shape: {available_versions:[{version, release_channel, postgres_engine}]}
+VERSIONS=$(printf '%s' "$BODY" | jq '.available_versions | length' 2>/dev/null || echo 0)
+[ "$VERSIONS" -gt 0 ] \
+  && ok "restore-versions-nonempty" yes yes \
+  || ok "restore-versions-nonempty" yes no
 
 # ─── 2. daily-stats ──────────────────────────────────────────────────────────
 echo "==> [2] GET /platform/projects/:ref/daily-stats"
@@ -87,15 +74,15 @@ else
   ok "avail-versions-200" 200 "$STATUS"
 
   GET_BODY=$(curl -sk "${AUTH[@]}" "${PLATFORM}/organizations/${SLUG}/available-versions")
-  VER_COUNT=$(printf '%s' "$GET_BODY" | jq 'length' 2>/dev/null || echo 0)
+  VER_COUNT=$(printf '%s' "$GET_BODY" | jq '.available_versions | length' 2>/dev/null || echo 0)
   [ "$VER_COUNT" -gt 0 ] \
     && ok "avail-versions-nonempty" yes yes \
     || ok "avail-versions-nonempty" yes no
 
   # GET and POST should return identical lists
   POST_BODY=$(curl -sk -X POST "${AUTH[@]}" "${PLATFORM}/organizations/${SLUG}/available-versions")
-  GET_SORTED=$(printf '%s' "$GET_BODY" | jq 'sort_by(.postgresVersion)' -c 2>/dev/null || echo null)
-  POST_SORTED=$(printf '%s' "$POST_BODY" | jq 'sort_by(.postgresVersion)' -c 2>/dev/null || echo null)
+  GET_SORTED=$(printf '%s' "$GET_BODY" | jq '.available_versions | sort_by(.version)' -c 2>/dev/null || echo null)
+  POST_SORTED=$(printf '%s' "$POST_BODY" | jq '.available_versions | sort_by(.version)' -c 2>/dev/null || echo null)
   ok "avail-versions-get-post-match" "$GET_SORTED" "$POST_SORTED"
 fi
 

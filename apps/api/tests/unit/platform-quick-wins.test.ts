@@ -3,9 +3,9 @@ import Fastify, { type FastifyInstance } from 'fastify';
 
 /**
  * Unit tests for three stub→real conversions in platform-misc.ts:
- *  1. GET /platform/projects/:ref/restore/versions  — real DB query on backups
+ *  1. GET /platform/projects/:ref/restore/versions  — {available_versions:[...]}
  *  2. GET /platform/projects/:ref/daily-stats       — real aggregate on audit_log
- *  3. GET /platform/organizations/:slug/available-versions — static list (was [])
+ *  3. GET /platform/organizations/:slug/available-versions — {available_versions:[...]}
  *
  * Each endpoint has happy-path and sad-path (unauthenticated + DB error) cases.
  */
@@ -136,79 +136,30 @@ const SLUG = 'my-org';
 // ── restore/versions ─────────────────────────────────────────────────────────
 
 describe('GET /platform/projects/:ref/restore/versions', () => {
-  beforeEach(() => {
-    h.backupRows = [];
-    h.backupReject = null;
-  });
-
-  // happy paths
-  it('returns empty array when no completed backups exist', async () => {
+  it('happy: the Postgres versions under available_versions, as Studio reads them', async () => {
     const app = await buildApp();
     const res = await app.inject({
       method: 'GET',
       url: `/platform/projects/${REF}/restore/versions`,
     });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual([]);
+    expect(res.json().available_versions).toEqual([
+      expect.objectContaining({
+        version: '15.8.1.085',
+        release_channel: 'ga',
+        postgres_engine: '15',
+      }),
+    ]);
     await app.close();
   });
 
-  it('returns entries with numeric id, timestamps, size_bytes, and isPhysicalBackup=true', async () => {
-    const now = new Date('2026-06-06T14:00:00.000Z');
-    const done = new Date('2026-06-06T14:00:00.155Z');
-    h.backupRows = [{ seq: 6, startedAt: now, completedAt: done, sizeBytes: 1024 }];
-    const app = await buildApp();
-    const res = await app.inject({
-      method: 'GET',
-      url: `/platform/projects/${REF}/restore/versions`,
-    });
-    expect(res.statusCode).toBe(200);
-    const body = res.json() as unknown[];
-    expect(body).toHaveLength(1);
-    expect(body[0]).toMatchObject({
-      id: 6,
-      inserted_at: now.toISOString(),
-      completed_at: done.toISOString(),
-      size_bytes: 1024,
-      isPhysicalBackup: true,
-      status: 'COMPLETED',
-    });
-    await app.close();
-  });
-
-  it('coerces null seq → id 0 and null completedAt/sizeBytes → null', async () => {
-    h.backupRows = [{ seq: null, startedAt: new Date(), completedAt: null, sizeBytes: null }];
-    const app = await buildApp();
-    const res = await app.inject({
-      method: 'GET',
-      url: `/platform/projects/${REF}/restore/versions`,
-    });
-    const body = res.json() as Array<{ id: number; completed_at: unknown; size_bytes: unknown }>;
-    expect(body[0]!.id).toBe(0);
-    expect(body[0]!.completed_at).toBeNull();
-    expect(body[0]!.size_bytes).toBeNull();
-    await app.close();
-  });
-
-  // sad paths
-  it('unauthenticated request → 401', async () => {
+  it('sad: unauthenticated request → 401', async () => {
     const app = await buildApp(false);
     const res = await app.inject({
       method: 'GET',
       url: `/platform/projects/${REF}/restore/versions`,
     });
     expect(res.statusCode).toBe(401);
-    await app.close();
-  });
-
-  it('DB error → 500', async () => {
-    h.backupReject = new Error('connection pool exhausted');
-    const app = await buildApp();
-    const res = await app.inject({
-      method: 'GET',
-      url: `/platform/projects/${REF}/restore/versions`,
-    });
-    expect(res.statusCode).toBe(500);
     await app.close();
   });
 });
@@ -285,13 +236,12 @@ describe('GET /platform/organizations/:slug/available-versions', () => {
       url: `/platform/organizations/${SLUG}/available-versions`,
     });
     expect(res.statusCode).toBe(200);
-    const body = res.json() as Array<{
-      postgres_engine: string;
-      displayName: string;
-      postgresVersion: string;
-    }>;
-    expect(body).toHaveLength(1);
-    expect(body[0]).toMatchObject({ postgres_engine: 'postgres', displayName: 'PostgreSQL 15' });
+    const body = res.json() as { available_versions: unknown[] };
+    expect(body.available_versions).toHaveLength(1);
+    expect(body.available_versions[0]).toMatchObject({
+      postgres_engine: '15',
+      displayName: 'PostgreSQL 15',
+    });
     await app.close();
   });
 
