@@ -19,6 +19,7 @@ personalized guides (pre-filled with your domain) at `https://<apex>/docs`.
 | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | [pooler-resilience.md](./pooler-resilience.md)                         | Supavisor pooler drift classes, the daily reconciler, PG password drift recovery.                                  |
 | [replication.md](./replication.md)                                     | Replication pipelines (Studio Database > Pipelines): how a pipeline runs, its limits, looking at one, cleanup.     |
+| [domain-change.md](./domain-change.md)                                 | Moving a running install to a new apex domain: certificates, project URLs, database hosts, checks.                 |
 | [vm-reset.md](./vm-reset.md)                                           | Wiping a VM to a clean pre-setup state and re-running setup.                                                       |
 | [host-hardening.md](./host-hardening.md)                               | Optional Ubuntu security/compliance tooling for the host (not installed by supastack).                             |
 | [access-control.md](./access-control.md)                               | Org roles checked in the project's own org; installation admins (admin console, backup store, TLS); PAT rules.     |

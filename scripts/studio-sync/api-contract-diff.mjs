@@ -19,21 +19,35 @@
 //   --base <ref>     contract our current Studio was built against
 //                    (default: merge-base of upstream master and the patch branch)
 //   --head <ref>     contract we would move to (default: upstream master)
-//   --api-dir <dir>  supastack api routes (default: ./apps/api/src/routes)
+//   --manifest <p>   route manifest from dump-routes.sh (default: ./route-manifest.json)
+//   --coverage       list every upstream operation at head that we do not answer
+//                    (the counts always print; this adds the paths)
 //   --json           emit machine-readable findings instead of the report
-//   --probe <url>    also GET every implemented route on a running api and check
-//                    its JSON against head. Read-only. Needs SUPASTACK_PROBE_TOKEN
-//                    in the environment, plus --ref <project> and --org <slug> to
-//                    fill `{ref}` and `{slug}`; routes with other params are skipped.
+//   --probe <url>    also GET every implemented AND every proxied route on a running
+//                    api (the api origin Studio calls, https://api.<apex>) and check
+//                    its JSON against head. Read-only: GETs, plus the two POSTs in
+//                    READ_POSTS that only read. Needs SUPASTACK_PROBE_TOKEN in the
+//                    environment, plus --ref <project> and --org <slug> to fill
+//                    `{ref}` and `{slug}`. A proxied path's other ids come from the
+//                    list one segment up; our own routes with other params are skipped.
 //
-// Exit: 0 no actionable drift | 1 endpoints we implement moved, or a probed
-//       response does not match upstream | 2 usage error
+// Exit: 0 no actionable drift | 1 endpoints we implement moved, a probed
+//       response does not match upstream, or the triage list is out of date
+//       | 2 usage error
 
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve as resolvePath } from 'node:path';
 import ts from 'typescript';
+import {
+  compareShape,
+  loadManifest,
+  loadTriage,
+  printJsonAndExit,
+  routeTable,
+  shape,
+} from './routes.mjs';
 
 const UPSTREAM_REPO = 'supabase/supabase';
 const FORK_REPO = 'kmhari/supabase';
@@ -44,7 +58,7 @@ const argv = process.argv.slice(2);
 const positional = [];
 const opts = {};
 for (let i = 0; i < argv.length; i++) {
-  if (argv[i] === '--json') opts.json = true;
+  if (argv[i] === '--json' || argv[i] === '--coverage') opts[argv[i].slice(2)] = true;
   else if (argv[i].startsWith('--')) opts[argv[i].slice(2)] = argv[++i];
   else positional.push(argv[i]);
 }
@@ -237,314 +251,8 @@ function extractPaths(ref, typesFile, match) {
   }
 }
 
-// Fastify `:ref` and OpenAPI `{ref}` describe the same slot, and the two sides
-// disagree on parameter NAMES constantly (`{id}` vs `:connectionId`). Compare on
-// shape so a naming difference is not reported as a missing endpoint.
-const shape = (p) => p.replace(/\{[^}]*\}/g, '{}').replace(/:[A-Za-z0-9_]+/g, '{}');
-
-// `mount` is what Fastify prepends at registration time. The /platform routes
-// carry their full path in the literal; everything under routes/management/ is
-// registered with `{ prefix: '/v1' }` (server.ts) and its literals are RELATIVE,
-// so scanning for '/v1/...' strings there finds nothing. Prepend the mount or the
-// entire Management API compatibility surface reads as unimplemented.
-function collectRoutes(roots, { match, mount = '' }) {
-  const found = new Map();
-  const scan = (full) => {
-    const src = readFileSync(full, 'utf8');
-    for (const m of src.matchAll(/['"`](\/[^'"`\s]*)['"`]/g)) {
-      // A literal that already carries the mount is a full path (server.ts).
-      const path = m[1].startsWith(`${mount}/`) ? m[1] : mount + m[1];
-      if (!match.test(path)) continue;
-      const s = shape(path);
-      if (!found.has(s)) found.set(s, { path, file: full });
-    }
-  };
-  const walk = (full) => {
-    if (!statSync(full).isDirectory()) return /\.(ts|mts|js|mjs)$/.test(full) && scan(full);
-    for (const entry of readdirSync(full)) walk(join(full, entry));
-  };
-  for (const root of roots) walk(root);
-  return found;
-}
-
-// ---------------------------------------------------------------- triage
-
-// Upstream paths we deliberately do NOT serve, with the reason, keyed by shape
-// (see `shape()` — `{ref}` normalises to `{}`).
-//
-// Why this exists: the `added` bucket means "new since base", so it goes quiet
-// on its own once a sync moves base forward. That is right for Cloud-only
-// surface nobody calls, and wrong for the handful Studio DOES call — those
-// would disappear from the report having never been decided. Recording the
-// gate here keeps the decision, and `staleTriage` below fails when upstream
-// deletes something we are still explaining.
-//
-// `gate` is the thing that currently keeps a demanded path dark. When a gate
-// moves, the path goes live and we 404 — so each one names a file:line to
-// re-check on the next sync.
-const UNSERVED_TRIAGE = [
-  {
-    reason:
-      'Cloud eventing. Org- and project-scoped webhook endpoints plus their delivery ' +
-      'log and retry/test actions. Self-hosted has no equivalent concept and no ' +
-      'Studio screen reaches them.',
-    paths: [
-      '/v2/organizations/{}/webhooks/deliveries/{}',
-      '/v2/organizations/{}/webhooks/deliveries/{}/retry',
-      '/v2/organizations/{}/webhooks/endpoints',
-      '/v2/organizations/{}/webhooks/endpoints/{}',
-      '/v2/organizations/{}/webhooks/endpoints/{}/deliveries',
-      '/v2/organizations/{}/webhooks/endpoints/{}/test',
-      '/v2/projects/{}/webhooks/deliveries/{}',
-      '/v2/projects/{}/webhooks/deliveries/{}/retry',
-      '/v2/projects/{}/webhooks/endpoints',
-      '/v2/projects/{}/webhooks/endpoints/{}',
-      '/v2/projects/{}/webhooks/endpoints/{}/deliveries',
-      '/v2/projects/{}/webhooks/endpoints/{}/test',
-    ],
-  },
-  {
-    reason:
-      'AWS PrivateLink association management and cross-org project transfers. Both ' +
-      'describe Cloud infrastructure that does not exist on a single self-hosted VM.',
-    paths: [
-      '/v2/projects/{}/private-link/associations',
-      '/v2/projects/{}/private-link/associations/aws-account/{}',
-      '/v2/projects/{}/private-link/associations/aws-account/{}/database/{}',
-      '/v2/projects/{}/transfers',
-      '/v2/projects/{}/transfers/previews',
-      '/platform/warehouse/{}/setup',
-    ],
-  },
-  {
-    reason:
-      'v2 twins of org surface we already serve on /platform. Do NOT close these by ' +
-      'proxying the v1 or /platform handler: v2 is a different envelope (JSON:API ' +
-      '{data,links} with cursor pagination) and for members it replaces ' +
-      'role_name: string with roles[] carrying scope organization|project. Studio ' +
-      'calls our /platform handlers, never these.',
-    paths: [
-      '/v2/organizations/{}/integrations/github/connections',
-      '/v2/organizations/{}/members',
-      '/v2/organizations/{}/members/{}/roles',
-      '/v2/organizations/{}/members/invitations',
-      '/v2/organizations/{}/projects',
-      '/v2/organizations/{}/roles',
-      '/v2/projects/{}/analytics/log-drains',
-      '/v2/projects/{}/analytics/log-drains/{}',
-    ],
-  },
-  {
-    reason:
-      'Compute (called Edge Workers until 2026-12). Studio DOES call the first two, ' +
-      'but the layout returns null before the query mounts. The query`s own `enabled` ' +
-      'does NOT check the flag — only the layout stops it.',
-    gate:
-      'useFlag(`compute`) in components/layouts/ComputeLayout/ComputeLayout.tsx:57; ' +
-      'useFlag returns false on an empty ConfigCat store ' +
-      '(packages/common/feature-flags.tsx:334), which is the self-hosted case.',
-    paths: [
-      '/v2/projects/{}/compute',
-      '/v2/projects/{}/compute/{}',
-      '/v2/projects/{}/compute/{}/deploy',
-      '/v2/projects/{}/compute/{}/uploads',
-    ],
-  },
-  {
-    reason:
-      'GitHub config drift. Studio calls this, but only for a project that has a ' +
-      'GitHub connection. Sturdier than a feature flag: the gate is driven by our own ' +
-      'api returning no connections, not by upstream config.',
-    gate:
-      'hasConnection in hooks/misc/useGitHubConfigDrift.ts; our ' +
-      'GET /platform/integrations/github/connections returns { connections: [] } ' +
-      '(apps/api/src/routes/platform-misc.ts).',
-    paths: ['/v2/projects/{}/config'],
-  },
-  {
-    reason:
-      'Feeds Studio`s own /api/scoped-access-token-permissions route, which is ' +
-      'allowlisted for hosted mode (lib/hosted-api-allowlist.ts) and so IS live here. ' +
-      'NOT a regression from any one sync: that route already fetched /api/v1-json ' +
-      'and /api/v2-json, which we also do not serve, so the Scoped Access Tokens ' +
-      'screen was already dead. Upstream asserts the route THROWS when this endpoint ' +
-      'is unavailable, so there is no partial degradation to rely on. Closing the ' +
-      'screen means serving all three, not just this one.',
-    gate: 'none — this one is genuinely broken, not gated.',
-    paths: ['/platform/mcp-tools-permissions'],
-  },
-  // ── Triaged at upstream b904e1ac81 (2026-12-24). "No call site" means none in
-  //    apps/studio/data, which is all studio-demand-diff scans. ────────────────
-  {
-    reason:
-      'Replication (ETL pipelines). Studio calls these from Database > Pipelines, ' +
-      'which we hide: supastack has no ETL backend and every /platform/replication ' +
-      'route we do serve is a stub. Un-hiding the page makes `regions` live at once.',
-    gate:
-      '`database:replication` in disabled_features of our GET/POST /platform/profile ' +
-      '(apps/api/src/routes/platform-misc.ts), read by useIsFeatureEnabled in ' +
-      'routes/project/$ref/database/pipelines/index.tsx:40. The v2 calls also need a ' +
-      'sourceId our sources stub never returns.',
-    paths: [
-      '/platform/replication/regions',
-      '/platform/replication/v2/{}/sources/{}/publications',
-      '/platform/replication/v2/{}/sources/{}/publications/{}',
-      '/platform/replication/v2/{}/sources/{}/tables',
-      '/platform/replication/v2/{}/sources/{}/tables/{}/columns',
-    ],
-  },
-  {
-    reason:
-      'Scoped OAuth app approvals and grants. Studio calls the first six, each behind ' +
-      'a rollout flag; with the flag off the older AuthorizedApps screens render.',
-    gate:
-      'useFlag(`enableScopedOAuthManage`) in ' +
-      'components/interfaces/Organization/OAuthApps/OAuthApps.tsx:14 and ' +
-      'routes/_app/account/apps.tsx:24; useFlag(`enableScopedOAuthConsent`) in ' +
-      'routes/authorize.tsx:22 for preflight.',
-    paths: [
-      '/platform/organizations/{}/oauth/approvals',
-      '/platform/organizations/{}/oauth/approvals/{}',
-      '/platform/organizations/{}/oauth/approvals/{}/grants',
-      '/platform/organizations/{}/oauth/authorizations/{}/preflight',
-      '/platform/profile/oauth/grants',
-      '/platform/profile/oauth/grants/{}',
-      '/platform/organizations/{}/oauth/authorizations/{}/projects/{}/database-access',
-    ],
-  },
-  {
-    reason:
-      'Flag-gated previews Studio calls only once a ConfigCat flag resolves: log ' +
-      'volume controls, the collation-upgrade notice, the Health Advisor run and the ' +
-      'trace waterfall. Watch db-integrity: its toast hook is mounted in ProjectLayout, ' +
-      'so if its flag ever resolves it fires on every project page.',
-    gate:
-      'useFlag(`enableLogVolumeControls`) and useFlag(`enableTracesWaterfall`) in ' +
-      'components/interfaces/App/FeaturePreview/FeaturePreviewContext.tsx:192,185; ' +
-      'useFlag(`collationUpgradeUxOrgs`) in ' +
-      'components/interfaces/Database/Collation/useIsCollationUpgradeUxEnabled.ts:8; ' +
-      'useFlag(`healthAdvisor`) in data/lint/health-lints-query.ts:84.',
-    paths: [
-      '/platform/projects/{}/analytics/log-settings',
-      '/platform/database/{}/db-integrity/operations/{}',
-      '/v2/projects/{}/advisors/run',
-      '/v2/projects/{}/analytics/traces/{}',
-    ],
-  },
-  {
-    reason: 'Analytics warehouse reads Studio calls. Cloud product, no self-hosted backend.',
-    gate:
-      'ConfigCat list `warehouse` in hooks/misc/useIsWarehouseEnabled.ts:12; ' +
-      'packages/common/configcat.ts returns [] with no client.',
-    paths: ['/platform/warehouse/{}', '/platform/warehouse/{}/metrics'],
-  },
-  {
-    reason: 'The rest of the analytics warehouse surface: same product, no call site.',
-    paths: [
-      '/platform/warehouse/{}/resync',
-      '/v2/projects/{}/warehouse',
-      '/v2/projects/{}/warehouse/capacity',
-      '/v2/projects/{}/warehouse/connection',
-      '/v2/projects/{}/warehouse/enable',
-      '/v2/projects/{}/warehouse/ingestion-stats',
-      '/v2/projects/{}/warehouse/query-stats',
-      '/v2/projects/{}/warehouse/replication/add',
-      '/v2/projects/{}/warehouse/replication/remove',
-      '/v2/projects/{}/warehouse/replication/restart',
-      '/v2/projects/{}/warehouse/replication/resync',
-      '/v2/projects/{}/warehouse/setups',
-      '/v2/projects/{}/warehouse/setups/current',
-      '/v2/projects/{}/warehouse/status',
-      '/v2/projects/{}/warehouse/storage-stats',
-      '/v2/projects/{}/warehouse/tables',
-      '/v2/projects/{}/warehouse/tables/{}',
-      '/v2/projects/{}/warehouse/tables/{}/layout',
-      '/v2/projects/{}/warehouse/teardowns/current',
-    ],
-  },
-  {
-    reason:
-      'Stripe Atlas partner onboarding. Studio calls both, but only on ' +
-      '/stripe-atlas-application with a token from Stripe.',
-    gate: 'token check in data/stripe-atlas/stripe-atlas-application-query.ts:43.',
-    paths: ['/platform/stripe/atlas/application', '/platform/stripe/atlas/application/complete'],
-  },
-  {
-    reason:
-      'Cloud commercial and compliance surface: HIPAA agreements, billing, usage ' +
-      'meters, maintenance windows, provisioning limits, support CSAT. No call site, ' +
-      'and nothing on a self-hosted VM to back them.',
-    paths: [
-      '/platform/hipaa/agreements/{}/accept',
-      '/platform/hipaa/agreements/{}/preview',
-      '/platform/organizations/{}/hipaa',
-      '/platform/organizations/{}/hipaa/agreements/accept',
-      '/platform/organizations/{}/hipaa/agreements/delegate',
-      '/platform/organizations/{}/hipaa/agreements/{}',
-      '/platform/organizations/{}/hipaa/agreements/{}/cancel',
-      '/platform/organizations/{}/hipaa/agreements/{}/resend',
-      '/platform/organizations/{}/hipaa/disable',
-      '/platform/organizations/{}/hipaa/projects',
-      '/platform/organizations/{}/billing/credits/burndown',
-      '/platform/organizations/{}/provisioning-limits/requests',
-      '/platform/support/csat',
-      '/v2/organizations/{}/billing/invoices',
-      '/v2/organizations/{}/billing/subscription',
-      '/v2/organizations/{}/maintenance/windows',
-      '/v2/organizations/{}/usage/meters/{}',
-      '/v2/organizations/{}/usage/meters/{}/top-projects',
-      '/v2/public/usage-meter-catalog',
-    ],
-  },
-  {
-    reason:
-      'New upstream surface with no Studio call site yet: storage JWKS and bucket ' +
-      'lifecycle, read-replica promotion, Vercel JIT access, and v2 environments, ' +
-      'notebooks, functions, branches, backup downloads, database clone and the ' +
-      'single-member read. Re-triage when studio-demand-diff shows a caller — the ' +
-      'storage ones are the likeliest to matter self-hosted.',
-    paths: [
-      '/platform/storage/{}/buckets/{}/lifecycle',
-      '/platform/storage/{}/jwks',
-      '/platform/storage/{}/jwks/url-signing/standby',
-      '/platform/storage/{}/jwks/url-signing/standby/{}/swap',
-      '/platform/storage/{}/jwks/{}',
-      '/platform/projects/{}/read-replicas/promote',
-      '/platform/integrations/vercel/connections/{}/enable-jit-access',
-      '/v2/organizations/{}/members/{}',
-      '/v2/projects/{}/backups/download',
-      '/v2/projects/{}/backups/downloadable-backups',
-      '/v2/projects/{}/branches',
-      '/v2/projects/{}/database/clone/cloneable-backups',
-      '/v2/projects/{}/database/clone/status',
-      '/v2/projects/{}/environments/{}/deploy',
-      '/v2/projects/{}/environments/{}/secrets',
-      '/v2/projects/{}/environments/{}/secrets/{}',
-      '/v2/projects/{}/environments/{}/variables',
-      '/v2/projects/{}/environments/{}/variables/{}',
-      '/v2/projects/{}/functions',
-      '/v2/projects/{}/notebooks',
-      '/v2/projects/{}/notebooks/{}',
-    ],
-  },
-  {
-    reason:
-      'New /v1 operations no client we ship against calls (supabase CLI 3.0.0 has ' +
-      'none of them): the Prometheus scrape that replaces endpoints/metrics (also ' +
-      '501 here), review of a pending network-restriction change (our GET never ' +
-      'returns pending_config), and the Vercel OIDC token exchange. They answer 501.',
-    paths: [
-      '/v1/projects/{}/analytics/metrics',
-      '/v1/projects/{}/network-restrictions/review',
-      '/v1/projects/{}/oauth/token',
-    ],
-  },
-];
-
-const triageByShape = new Map();
-for (const group of UNSERVED_TRIAGE)
-  for (const path of group.paths)
-    triageByShape.set(path, { reason: group.reason, gate: group.gate ?? null });
+const routes = routeTable(loadManifest(resolvePath(opts.manifest ?? 'route-manifest.json')));
+const triageByShape = loadTriage();
 
 // Three independent contracts, and missing any one hides real breakage:
 //   platform — what the Studio bundle calls; our api is the only thing serving it
@@ -554,33 +262,22 @@ for (const group of UNSERVED_TRIAGE)
 //   v2       — a NEW envelope (JSON:API `{data,links}`), not a reissue of v1: only
 //              members and projects have a v1 counterpart and v1 keeps both. Studio
 //              reaches it on the same client as the other two (fetchers.ts sets one
-//              baseUrl), so a v2 call it starts making lands on OUR api. We serve
-//              none of it, so everything here reports as new-since-base.
+//              baseUrl), so a v2 call it starts making lands on OUR api.
 //
 // `types` is a candidate list, newest name first — see resolveTypesFile.
-//
-// The v2 surface deliberately scans the /platform route root with an empty mount
-// rather than routes/management with mount '/v2'. Management route literals are
-// RELATIVE, so a '/v2' mount would prepend it to every /v1 route we serve and
-// report the whole Management API as an implemented v2 surface.
+// `match` scopes the UPSTREAM side only. Our side is the route manifest, asked
+// one method and path at a time, so no surface needs to know where we mount it.
 const SURFACES = [
   {
     name: 'platform',
     types: ['packages/api-types/types/platform.d.ts'],
     match: /^\/platform\//,
-    routeDir: 'apps/api/src/routes',
-    mount: '',
     consumer: 'a rebuilt Studio may 404',
   },
   {
     name: 'v1 (Management API)',
     types: ['packages/api-types/types/api-v1.d.ts', 'packages/api-types/types/api.d.ts'],
     match: /^\/v1\//,
-    routeDir: 'apps/api/src/routes/management',
-    // server.ts registers a block of /v1 stubs inline, ahead of the management
-    // plugin. Left out, a reshape of any of them is reported by no surface.
-    extraFiles: ['apps/api/src/server.ts'],
-    mount: '/v1',
     consumer: 'the supabase CLI / MCP clients hit the 501 catch-all',
   },
   {
@@ -590,19 +287,9 @@ const SURFACES = [
     // api-v1.d.ts does not carry. Matching only /v2 leaves that path declared by
     // upstream and reported by no surface. Scope is "whatever this file declares".
     match: /^\/v[0-9]+\//,
-    // The route side must stay narrow. The /platform bridge re-injects config
-    // through '/v1/...' literals (auth-config-case.ts and friends), so reusing
-    // `match` here counts 21 of those as implemented v2 endpoints. We serve no
-    // /v2 path at all. Consequence: if we ever do serve /v1/webhooks/events it
-    // keeps reporting as new — add it to the v1 surface's route scan then.
-    routeMatch: /^\/v2\//,
-    routeDir: 'apps/api/src/routes',
-    mount: '',
     consumer: 'a Studio screen calling v2 gets our 404 — cross-check studio-demand-diff',
   },
 ];
-
-const apiRoot = resolvePath(opts['api-dir'] ?? 'apps/api/src/routes');
 
 const leafKey = (segs) => segs.join('.').replaceAll('.[]', '[]');
 
@@ -643,51 +330,74 @@ function analyse(surface) {
   const basePaths = extractPaths(base, baseTypes, surface.match);
   const headPaths = extractPaths(head, headTypes, surface.match);
 
-  const dir = surface.mount === '' ? apiRoot : resolvePath(surface.routeDir);
-  let routes;
-  try {
-    routes = collectRoutes([dir, ...(surface.extraFiles ?? []).map((f) => resolvePath(f))], {
-      match: surface.routeMatch ?? surface.match,
-      mount: surface.mount,
-    });
-  } catch (err) {
-    console.error(`FATAL: cannot read supastack routes at ${dir}: ${err.message}`);
-    process.exit(2);
-  }
-
   const baseByShape = new Map([...basePaths].map(([p, body]) => [shape(p), { path: p, body }]));
   const headByShape = new Map([...headPaths].map(([p, body]) => [shape(p), { path: p, body }]));
+  const methodsOf = (body) => [...new Set(body.map((l) => l.segs[0]))];
+  // The methods of an upstream path that a handler of OURS answers. A proxied
+  // path is not ours to keep in shape: we forward whatever upstream defines.
+  const ours = (s, body) => methodsOf(body).filter((m) => routes.answer(m, s).kind === 'own');
 
   const removed = []; // we implement it; upstream deleted it
   const changed = []; // we implement it; upstream reshaped it
-  const added = []; // upstream added it; we do not implement it
+  const added = []; // upstream added it; we do not answer it
+  const probeTargets = []; // we implement GET and head defines a JSON 200 for it
 
-  const probeTargets = []; // we implement it and head defines a JSON 200 for GET
-  for (const [s, impl] of routes) {
-    const inBase = baseByShape.get(s);
-    const inHead = headByShape.get(s);
-    const leaves = inHead?.body.filter((l) => JSON_200.every((seg, i) => l.segs[i] === seg));
-    if (leaves?.length) probeTargets.push({ path: inHead.path, file: impl.file, leaves });
-    if (inBase && !inHead)
-      removed.push({ path: impl.path, file: impl.file, upstream: inBase.path });
-    else if (inBase && inHead) {
-      const was = new Map(inBase.body.map((l) => [leafKey(l.segs), l.text]));
-      const now = new Map(inHead.body.map((l) => [leafKey(l.segs), l.text]));
-      const diff = [];
-      for (const [k, v] of now) {
-        if (!was.has(k)) diff.push(`+ ${k}: ${v}`);
-        else if (was.get(k) !== v) diff.push(`~ ${k}: ${delta(was.get(k), v)}`);
-      }
-      for (const [k, v] of was) if (!now.has(k)) diff.push(`- ${k}: ${v}`);
-      diff.sort((x, y) => risk(x) - risk(y));
-      if (diff.length)
-        changed.push({ path: impl.path, file: impl.file, upstream: inHead.path, diff });
-    }
+  for (const [s, inBase] of baseByShape) {
+    if (headByShape.has(s)) continue;
+    const methods = ours(s, inBase.body);
+    if (methods.length) removed.push({ path: inBase.path, methods });
   }
 
-  for (const [s, up] of headByShape) {
-    if (!baseByShape.has(s) && !routes.has(s))
-      added.push({ path: up.path, triage: triageByShape.get(s) ?? null });
+  // Every operation upstream declares at head, and what answers it here. This is
+  // the part that does not depend on base: a path that was always missing shows
+  // up in no diff, only in this table.
+  const coverage = [];
+  const servedTriage = [];
+  for (const [s, inHead] of headByShape) {
+    const triage = triageByShape.get(s) ?? null;
+    const methods = {};
+    for (const m of methodsOf(inHead.body)) {
+      const { kind } = routes.answer(m, s);
+      methods[m] = kind === 'own' || kind === 'proxy' ? kind : triage ? 'triaged' : kind;
+    }
+    coverage.push({ path: inHead.path, methods });
+    const mine = ours(s, inHead.body);
+    // A triage note covers the methods we leave unanswered on a path; other
+    // methods there may be served (GET a list, but not POST to it). The note is
+    // out of date only once nothing on the path is left for it to explain.
+    if (triage && mine.length && !Object.values(methods).includes('triaged')) servedTriage.push(s);
+
+    for (const [m, kind] of Object.entries(methods)) {
+      if (kind !== 'own' && kind !== 'proxy') continue;
+      if (m !== 'GET' && !(m === 'POST' && READ_POSTS[s])) continue;
+      const leaves = inHead.body
+        .filter((l) => l.segs[0] === m && JSON_OK.test(l.segs.slice(1, 5).join(' ')))
+        .map((l) => ({ segs: l.segs.slice(5), text: l.text }));
+      // A proxied call with nothing to compare is still reported, as not probed.
+      if (leaves.length || kind === 'proxy')
+        probeTargets.push({ method: m, path: inHead.path, answer: kind, leaves });
+    }
+
+    const inBase = baseByShape.get(s);
+    if (!inBase) {
+      if (!Object.values(methods).some((k) => k === 'own' || k === 'proxy'))
+        added.push({ path: inHead.path, triage });
+      continue;
+    }
+    // Only the methods we answer: a reshaped POST is not our breakage when we
+    // serve GET alone. The POST itself is in the coverage table.
+    const leavesOf = (body) =>
+      new Map(body.filter((l) => mine.includes(l.segs[0])).map((l) => [leafKey(l.segs), l.text]));
+    const was = leavesOf(inBase.body);
+    const now = leavesOf(inHead.body);
+    const diff = [];
+    for (const [k, v] of now) {
+      if (!was.has(k)) diff.push(`+ ${k}: ${v}`);
+      else if (was.get(k) !== v) diff.push(`~ ${k}: ${delta(was.get(k), v)}`);
+    }
+    for (const [k, v] of was) if (!now.has(k)) diff.push(`- ${k}: ${v}`);
+    diff.sort((x, y) => risk(x) - risk(y));
+    if (diff.length) changed.push({ path: inHead.path, methods: mine, diff });
   }
 
   return {
@@ -699,11 +409,13 @@ function analyse(surface) {
     counts: {
       upstreamBase: basePaths.size,
       upstreamHead: headPaths.size,
-      implemented: routes.size,
+      implemented: coverage.filter((c) => Object.values(c.methods).includes('own')).length,
     },
     removed,
     changed,
     added,
+    coverage,
+    servedTriage,
     headShapes: [...headByShape.keys()],
     probeTargets,
   };
@@ -715,36 +427,28 @@ function analyse(surface) {
 // never matched upstream is invisible to it: /platform/projects/{ref}/config/supavisor
 // returned an object where upstream has always returned a list, no diff ever
 // flagged it, and a rebuilt Studio crashed on `data.find`. Only asking a running
-// api shows that, so --probe does: presence of every field upstream requires, and
-// list-versus-object at every level. It does not check leaf types.
-const JSON_200 = ['GET', 'responses', '200', 'content', 'application/json'];
-const kindOf = (v) =>
-  Array.isArray(v) ? 'a list' : typeof v === 'object' ? 'an object' : `a ${typeof v}`;
+// api shows that, so --probe does, with compareShape (routes.mjs): every field
+// upstream requires, list-versus-object at every level, primitive leaf types,
+// and — as information — fields upstream does not declare.
+//
+// Proxied calls are probed too: we forward them unchanged, so the service behind
+// the proxy (storage-api, pg-meta, GoTrue, Logflare) decides the shape, and
+// nothing else compares what it returns with what Studio is typed against.
+//
+// Output never carries a response VALUE: bodies hold API keys and user data.
+// Only key paths, JSON kinds, status codes and content types are reported.
+// The success body: 200 for a GET, 201 for most POSTs (upstream is NestJS).
+// Studio's client takes any 2xx as data, so either status is a success here.
+const JSON_OK = /^responses 20[01] content application\/json$/;
 
-function mismatches(body, leaves) {
-  const found = new Set();
-  const walk = (v, segs, at, type) => {
-    // A null where upstream has an object is common and usually declared nullable.
-    if (!segs.length || v === null || v === undefined) return;
-    const [seg, ...rest] = segs;
-    if (seg === '[]') {
-      if (!Array.isArray(v)) return void found.add(`${at}: expected a list, got ${kindOf(v)}`);
-      return v.slice(0, 3).forEach((el) => walk(el, rest, `${at}[]`, type));
-    }
-    if (seg.startsWith('[')) return; // index signature: any key satisfies it
-    if (typeof v !== 'object' || Array.isArray(v))
-      return void found.add(`${at}: expected an object, got ${kindOf(v)}`);
-    const name = seg.replace(/\?$/, '');
-    if (name in v) walk(v[name], rest, `${at}.${name}`, type);
-    else if (name === seg) {
-      // The leaf's own type when the missing field is the leaf; else its container.
-      const want = !rest.length ? type : rest[0] === '[]' ? 'list' : 'object';
-      found.add(`${at}.${name}: missing, upstream requires it (${want})`);
-    }
-  };
-  for (const l of leaves) walk(body, l.segs.slice(JSON_200.length), 'body', l.text);
-  return [...found];
-}
+// POSTs that only read, sent by --probe with this body. Checked by reading the
+// handler in platform-proxy.ts: objects/list becomes storage-api
+// `POST /object/list/<bucket>`. objects/list-v2, sign, sign-multi, move and copy
+// are NOT here: rewriteStoragePath maps them to `object/<bucket>/<name>`, which
+// storage-api reads as an object UPLOAD. pg-meta/query declares no body to check.
+const READ_POSTS = {
+  '/platform/storage/{}/buckets/{}/objects/list': { path: '', options: { limit: 5, offset: 0 } },
+};
 
 async function probe(url, targets) {
   const token = process.env.SUPASTACK_PROBE_TOKEN;
@@ -752,38 +456,94 @@ async function probe(url, targets) {
     console.error('FATAL: --probe needs SUPASTACK_PROBE_TOKEN in the environment');
     process.exit(2);
   }
-  const fill = { ref: opts.ref, slug: opts.org };
-  const out = { matched: 0, skipped: 0, mismatched: [], notOk: [] };
-  for (const t of targets) {
-    const names = [...t.path.matchAll(/\{([^}]+)\}/g)].map((m) => m[1]);
-    if (names.some((n) => !fill[n])) {
-      out.skipped++;
-      continue;
-    }
-    let status;
-    let body;
+  const call = async (method, path, body) => {
     try {
-      const res = await fetch(
-        url.replace(/\/$/, '') + t.path.replace(/\{([^}]+)\}/g, (_, n) => fill[n]),
-        {
-          headers: { authorization: `Bearer ${token}` },
-          signal: AbortSignal.timeout(15_000),
+      const res = await fetch(url.replace(/\/$/, '') + path, {
+        method,
+        headers: {
+          authorization: `Bearer ${token}`,
+          ...(body && { 'content-type': 'application/json' }),
         },
-      );
-      status = res.status;
-      body = status === 200 ? await res.json() : undefined;
-    } catch (err) {
-      status = err.name === 'SyntaxError' ? 'not JSON' : 'no answer';
+        body: body && JSON.stringify(body),
+        signal: AbortSignal.timeout(15_000),
+      });
+      const type = res.headers.get('content-type')?.split(';')[0] ?? 'no content-type';
+      const text = await res.text();
+      if (res.status !== 200 && res.status !== 201) return { status: res.status, type };
+      try {
+        return { status: res.status, type, json: JSON.parse(text) };
+      } catch {
+        return { status: 'not JSON', type };
+      }
+    } catch {
+      return { status: 'no answer', type: '-' };
     }
-    if (body === undefined) {
-      out.notOk.push({ path: t.path, status });
+  };
+
+  // shortcut: a proxied call's path id is read from the first item of the list
+  // one segment up (`…/buckets` for `…/buckets/{id}`), as its id, kid, name or
+  // namespace. Our own routes keep the old rule (only {ref} and {slug}). Widen
+  // when a proxied list stops answering at its parent path.
+  const fixed = { ref: opts.ref, slug: opts.org };
+  const lists = new Map();
+  async function fill(t) {
+    const parts = t.path.split('/');
+    for (let i = 0; i < parts.length; i++) {
+      const name = parts[i].match(/^\{(.+)\}$/)?.[1];
+      if (!name) continue;
+      if (name in fixed) {
+        if (!fixed[name]) return { reason: `needs --${name === 'slug' ? 'org' : name}` };
+        parts[i] = fixed[name];
+        continue;
+      }
+      if (t.answer !== 'proxy') return { reason: `a {${name}} we cannot fill` };
+      const parent = parts.slice(0, i).join('/');
+      if (!lists.has(parent)) lists.set(parent, call('GET', parent));
+      const r = await lists.get(parent);
+      if (r.json === undefined) return { reason: `listing ${parts[i - 1]} answered ${r.status}` };
+      const items = Array.isArray(r.json)
+        ? r.json
+        : (Object.values(r.json ?? {}).find(Array.isArray) ?? []);
+      const first = items[0];
+      const id =
+        typeof first === 'string'
+          ? first
+          : (first?.id ?? first?.kid ?? first?.name ?? first?.namespace);
+      if (id === undefined || id === null) return { reason: `no ${parts[i - 1]} to ask for` };
+      parts[i] = encodeURIComponent(String(id));
+    }
+    return { path: parts.join('/') };
+  }
+
+  const rows = [];
+  for (const t of targets) {
+    const row = { method: t.method, path: t.path, answer: t.answer };
+    rows.push(row);
+    if (!t.leaves.length) {
+      Object.assign(row, { result: 'not probed', reason: 'upstream declares no JSON body' });
       continue;
     }
-    const problems = mismatches(body, t.leaves);
-    if (problems.length) out.mismatched.push({ path: t.path, file: t.file, problems });
-    else out.matched++;
+    const filled = await fill(t);
+    if (!filled.path) {
+      Object.assign(row, { result: 'not probed', reason: filled.reason });
+      continue;
+    }
+    const res = await call(t.method, filled.path, READ_POSTS[shape(t.path)]);
+    if (res.json === undefined) {
+      Object.assign(row, { result: 'error', status: res.status, type: res.type });
+      continue;
+    }
+    const { problems, extra, checked } = compareShape(res.json, t.leaves);
+    // checked/leaves says how much was really compared: an empty list matches
+    // any declared item shape without testing a single field of it.
+    Object.assign(row, {
+      result: problems.length ? 'differs' : 'ok',
+      problems,
+      extra,
+      checked: `${checked}/${t.leaves.length}`,
+    });
   }
-  return out;
+  return { rows, readPosts: Object.keys(READ_POSTS) };
 }
 
 const reports = SURFACES.map(analyse);
@@ -805,17 +565,25 @@ for (const r of reports) delete r.probeTargets;
 // /v1/webhooks/events, which the v1 surface would otherwise report as stale.
 const allHeadShapes = new Set(reports.flatMap((r) => r.headShapes));
 const staleTriage = [...triageByShape.keys()].filter((p) => !allHeadShapes.has(p));
+// The other direction: an entry for a path one of our handlers now answers. It
+// still reads "we do not serve this, because…", which is false, and the gate it
+// names no longer protects anything.
+const servedTriage = [...new Set(reports.flatMap((r) => r.servedTriage))];
 const actionable =
   reports.reduce((n, r) => n + r.removed.length + r.changed.length, 0) +
   staleTriage.length +
-  (probed?.mismatched.length ?? 0);
+  servedTriage.length +
+  (probed?.rows.filter((r) => r.result === 'differs').length ?? 0);
 
-if (opts.json) {
-  console.log(JSON.stringify({ base, head, surfaces: reports, staleTriage, probed }, null, 2));
-  process.exit(actionable ? 1 : 0);
-}
+if (opts.json)
+  await printJsonAndExit(
+    { base, head, surfaces: reports, staleTriage, servedTriage, probed },
+    actionable ? 1 : 0,
+  );
 
-const rel = (f) => f.replace(process.cwd() + '/', '');
+// What does not answer: the 501 catch-all on /v1, and a plain 404 elsewhere.
+const UNANSWERED = { 501: '501', none: '404' };
+let unanswered = 0;
 // Enough to see which field moved; --json carries every line.
 const DIFF_LINES = 6;
 
@@ -829,14 +597,14 @@ for (const r of reports) {
   const bn = r.typesFile.base?.split('/').pop() ?? '(absent)';
   const hn = r.typesFile.head.split('/').pop();
   console.log(
-    `  ${r.counts.upstreamBase} -> ${r.counts.upstreamHead} upstream paths | ${r.counts.implemented} implemented by supastack` +
+    `  ${r.counts.upstreamBase} -> ${r.counts.upstreamHead} upstream paths | ${r.counts.implemented} with a handler of ours` +
       (bn === hn ? `  [${hn}]` : `  [${bn} -> ${hn}]`) +
       '\n',
   );
 
   if (r.removed.length) {
     console.log(`  BREAKING — we implement it, upstream deleted it (${r.removed.length})`);
-    for (const x of r.removed) console.log(`    ${x.path}\n      ${rel(x.file)}`);
+    for (const x of r.removed) console.log(`    ${x.methods.join(' ')} ${x.path}`);
     console.log();
   }
   if (r.changed.length) {
@@ -844,7 +612,7 @@ for (const r of reports) {
       `  CHANGED — we implement it, upstream reshaped the operation (${r.changed.length})`,
     );
     for (const x of r.changed) {
-      console.log(`    ${x.path}\n      ${rel(x.file)}`);
+      console.log(`    ${x.methods.join(' ')} ${x.path}`);
       for (const l of x.diff.slice(0, DIFF_LINES))
         console.log(`        ${l.length > 150 ? `${l.slice(0, 149)}…` : l}`);
       if (x.diff.length > DIFF_LINES)
@@ -878,49 +646,95 @@ for (const r of reports) {
 
   if (!r.removed.length && !r.changed.length && !r.added.length)
     console.log('  no drift on any endpoint supastack implements\n');
+
+  const tally = { own: 0, proxy: 0, triaged: 0, 501: 0, none: 0 };
+  for (const c of r.coverage) for (const kind of Object.values(c.methods)) tally[kind]++;
+  unanswered += tally[501] + tally.none;
+  console.log(
+    `  at head: ${Object.values(tally).reduce((a, b) => a + b)} operations | ${tally.own} our handler | ` +
+      `${tally.proxy} proxied | ${tally.triaged} triaged | ${tally[501]} 501 catch-all | ${tally.none} unanswered (404)\n`,
+  );
+  if (opts.coverage) {
+    for (const c of r.coverage) {
+      const open = Object.entries(c.methods).filter(([, kind]) => kind in UNANSWERED);
+      if (open.length)
+        console.log(
+          `    ${c.path}  ${open.map(([m, kind]) => `${m} ${UNANSWERED[kind]}`).join(', ')}`,
+        );
+    }
+    console.log();
+  }
 }
 
 if (probed) {
   console.log(`── live responses from ${opts.probe} ─────────────────────────────────────────`);
-  console.log(
-    `\n  ${probed.matched} match upstream | ${probed.mismatched.length} do not | ` +
-      `${probed.notOk.length} did not answer 200 | ${probed.skipped} skipped (a param we cannot fill)\n`,
-  );
-  if (probed.mismatched.length) {
-    console.log(`  MISMATCH — our response is not the shape upstream declares`);
-    for (const x of probed.mismatched) {
-      console.log(`    ${x.path}\n      ${rel(x.file)}`);
-      for (const l of x.problems) console.log(`        ${l}`);
+  const label = { own: 'our handler', proxy: 'proxied (forwarded unchanged)' };
+  for (const answer of ['own', 'proxy']) {
+    const rows = probed.rows.filter((r) => r.answer === answer);
+    const of = (result) => rows.filter((r) => r.result === result);
+    const call = (r) => `${r.method} ${r.path}`;
+    console.log(
+      `\n  ${label[answer]}: ${rows.length} call(s) | ${of('ok').length} match upstream ` +
+        `(${of('ok').filter((r) => r.checked.startsWith('0/')).length} with no field value to compare) | ` +
+        `${of('differs').length} do not | ${of('error').length} did not answer 200 | ` +
+        `${of('not probed').length} not probed\n`,
+    );
+    if (of('differs').length) {
+      console.log(`  MISMATCH — the response is not the shape upstream declares`);
+      for (const r of of('differs')) {
+        console.log(`    ${call(r)}`);
+        for (const l of r.problems) console.log(`        ${l}`);
+      }
+      console.log();
     }
-    console.log();
+    const extra = rows.filter((r) => r.extra?.length);
+    if (extra.length) {
+      console.log(`  extra fields upstream does not declare (information, not a finding)`);
+      for (const r of extra) console.log(`    ${call(r)}\n        ${r.extra.join('\n        ')}`);
+      console.log();
+    }
+    if (of('error').length) {
+      // Not counted as findings: a 400 for a missing query param or a 404 for an
+      // absent resource is a correct answer. A 500 here is worth a look.
+      console.log(`  not 200 (not counted)`);
+      for (const r of of('error')) console.log(`    ${r.status} ${r.type}  ${call(r)}`);
+      console.log();
+    }
+    // Our own routes with an id in the path are many and are skipped by design.
+    if (answer === 'proxy' && of('not probed').length) {
+      console.log(`  not probed`);
+      for (const r of of('not probed')) console.log(`    ${call(r)}  — ${r.reason}`);
+      console.log();
+    }
   }
-  if (probed.notOk.length) {
-    // Not counted as findings: a 400 for a missing query param or a 404 for an
-    // absent resource is a correct answer. A 500 here is worth a look.
-    console.log(`  not 200 (not counted)`);
-    for (const status of new Set(probed.notOk.map((x) => x.status)))
-      console.log(
-        `    ${status}: ${probed.notOk
-          .filter((x) => x.status === status)
-          .map((x) => x.path)
-          .join('  ')}`,
-      );
-    console.log();
-  }
+  console.log(
+    `  POSTs allowed because they only read (sent once their ids resolve):${probed.readPosts.join('  ')}\n`,
+  );
 }
 
-if (staleTriage.length) {
-  console.log(`── triage list ─────────────────────────────────────────`);
-  console.log(
-    `\n  STALE — we justify not serving it, no upstream spec declares it (${staleTriage.length})`,
-  );
-  for (const x of staleTriage) console.log(`    ${x}`);
+if (staleTriage.length || servedTriage.length) {
+  console.log(`── triage list (unserved-triage.json) ─────────────────────────────────────────`);
+  if (staleTriage.length) {
+    console.log(
+      `\n  STALE — we justify not serving it, no upstream spec declares it (${staleTriage.length})`,
+    );
+    for (const x of staleTriage) console.log(`    ${x}`);
+  }
+  if (servedTriage.length) {
+    console.log(
+      `\n  STALE — we justify not serving it, and our handlers now answer every method on it (${servedTriage.length})`,
+    );
+    for (const x of servedTriage) console.log(`    ${x}`);
+  }
   console.log();
 }
 
 console.log(
   `  ${actionable} actionable finding(s)` +
     (added.length ? `, ${added.length} new upstream path(s) to triage` : '') +
+    (unanswered && !opts.coverage
+      ? `, ${unanswered} upstream operation(s) unanswered — list them with --coverage`
+      : '') +
     '\n',
 );
 process.exit(actionable ? 1 : 0);

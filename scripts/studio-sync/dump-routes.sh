@@ -63,6 +63,6 @@ fi
 
 export SUPASTACK_DUMP_ROUTES="$OUT"
 cd "$REPO_ROOT/apps/api"
-npx tsx "$REPO_ROOT/scripts/studio-sync/boot-for-dump.mts"
+pnpm exec tsx "$REPO_ROOT/scripts/studio-sync/boot-for-dump.mts"
 
 echo "[dump-routes] wrote $OUT ($(node -e "console.log(require('$OUT').length)") route+method entries)"
