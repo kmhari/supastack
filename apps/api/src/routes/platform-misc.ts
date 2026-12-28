@@ -23,7 +23,8 @@ import {
   type InstanceState,
   type Role,
 } from '@supastack/shared';
-import { clampDataPlaneExp, mintApiToken } from '../services/api-tokens.js';
+import { clampDataPlaneExp, mintApiToken, refuseTokenMintByToken } from '../services/api-tokens.js';
+import { authorizeInstanceOrg } from '../services/project-store.js';
 import { ALL_ENTITLEMENTS } from '../services/entitlements.js';
 import { FGA_ROLE, fgaPermissionsForRole } from '../services/fga-permissions.js';
 import { STUDIO_AUTH_CONFIG_DEFAULTS } from '../services/upstream-auth-config-defaults.js';
@@ -227,19 +228,57 @@ function auditLogEntry(r: {
 // and holds every entitlement (see services/entitlements.ts).
 const PLAN = { id: 'enterprise', name: 'Enterprise' } as const;
 
-/** The lint routes run SQL on the project's database: the caller must belong to its organization. */
+/** Reads that run SQL on, or return data about, one project: the caller must belong to its organization. */
 async function authorizeProjectRead(
   app: FastifyInstance,
   req: FastifyRequest,
   ref: string,
 ): Promise<void> {
-  const [row] = await db()
-    .select({ orgId: schema.supabaseInstances.orgId })
-    .from(schema.supabaseInstances)
-    .where(eq(schema.supabaseInstances.ref, ref))
-    .limit(1);
-  if (!row) throw errors.notFound('project not found');
-  await app.authorizeOrg(req, 'instance.read', row.orgId);
+  await authorizeInstanceOrg(app, req, 'instance.read', ref);
+}
+
+/** Audit row for a membership or org change; the org's own audit page lists it (target = org id). */
+async function emitOrgAudit(
+  actorUserId: string,
+  action: 'org.create' | 'member.invite' | 'member.update-role' | 'member.remove',
+  orgId: string,
+  payload: Record<string, unknown>,
+): Promise<void> {
+  await db()
+    .insert(schema.auditLog)
+    .values({ actorUserId, action, targetKind: 'org', targetId: orgId, payload });
+}
+
+/**
+ * Mirrors Studio's getAssignableRoleIds / canManageRole: only an owner may grant
+ * the owner role, or change or remove a member who is an owner.
+ */
+function assertCanManageRoles(callerRole: Role, ...roles: (string | null)[]): void {
+  if (callerRole !== 'owner' && roles.includes('owner')) {
+    throw errors.forbidden('only an owner can grant the owner role or manage an owner');
+  }
+}
+
+/** Project-scoped roles are not stored here: refuse a request that sets them. */
+function refuseProjectScopedRoles(body: unknown): void {
+  const projects = (body as { role_scoped_projects?: unknown } | null)?.role_scoped_projects;
+  if (Array.isArray(projects) && projects.length > 0) {
+    throw errors.invalidInput(
+      'project-scoped roles are not supported; a member’s role applies to every project in the organization',
+    );
+  }
+}
+
+/**
+ * True unless the GraphQL request is plainly a read. Conservative: a batch, a
+ * missing document, or any `mutation` word outside strings and comments counts
+ * as a write.
+ */
+export function graphqlMayWrite(body: unknown): boolean {
+  const query = (body as { query?: unknown } | null)?.query;
+  if (Array.isArray(body) || typeof query !== 'string') return true;
+  const code = query.replace(/"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"|#[^\n]*/g, ' ');
+  return /\bmutation\b/.test(code);
 }
 
 export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
@@ -439,6 +478,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
 
   app.post('/platform/profile/access-tokens', async (req, reply) => {
     const user = app.requireAuth(req);
+    refuseTokenMintByToken(user);
     const body = (req.body ?? {}) as { name?: string };
     const name = body.name?.trim() || 'Access token';
     const { raw, id, prefix, expiresAt } = await mintApiToken(db(), user.id, name, 'studio');
@@ -516,6 +556,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
 
   app.post('/platform/profile/scoped-access-tokens', async (req, reply) => {
     const user = app.requireAuth(req);
+    refuseTokenMintByToken(user);
     const body = (req.body ?? {}) as {
       name?: string;
       permissions?: string[];
@@ -781,6 +822,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
     const { id } = await db().transaction((tx) =>
       createOrganizationWithOwner(tx, { userId: user.id, name }),
     );
+    await emitOrgAudit(user.id, 'org.create', id, { name });
     return reply
       .status(201)
       .send({ pending_payment_intent_secret: null, ...buildOrg(id, name, true) });
@@ -935,7 +977,11 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
     const user = app.requireAuth(req);
     const body = (req.body ?? {}) as Record<string, unknown>;
     const [inst] = await db()
-      .select({ ref: schema.supabaseInstances.ref, name: schema.supabaseInstances.name })
+      .select({
+        ref: schema.supabaseInstances.ref,
+        name: schema.supabaseInstances.name,
+        orgId: schema.supabaseInstances.orgId,
+      })
       .from(schema.supabaseInstances)
       .innerJoin(
         schema.organizationMembers,
@@ -949,6 +995,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
       )
       .limit(1);
     if (!inst) return reply.status(404).send({ error: 'Project not found' });
+    await app.authorizeOrg(req, 'instance.update', inst.orgId);
     const newName = typeof body.name === 'string' ? body.name.trim() : inst.name;
     if (newName !== inst.name) {
       await db()
@@ -1231,7 +1278,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
   }
 
   app.get<RefParams>('/platform/projects/:ref/config/storage', async (req, reply) => {
-    app.requireAuth(req);
+    await authorizeProjectRead(app, req, req.params.ref);
     return reply.send(await loadStorageConfig(req.params.ref));
   });
 
@@ -1242,11 +1289,11 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
 
   // US1 — /storage/config aliases (FR-001, FR-002)
   app.get<RefParams>('/platform/projects/:ref/storage/config', async (req, reply) => {
-    app.requireAuth(req);
+    await authorizeProjectRead(app, req, req.params.ref);
     return reply.send(await loadStorageConfig(req.params.ref));
   });
   app.patch<RefParams>('/platform/projects/:ref/storage/config', async (req, reply) => {
-    app.requireAuth(req);
+    await authorizeInstanceOrg(app, req, 'instance.update', req.params.ref);
     const current = await loadStorageConfig(req.params.ref);
     const body = (req.body ?? {}) as Partial<typeof STORAGE_CONFIG_DEFAULTS>;
     return reply.send(await persistStorageConfig(req.params.ref, { ...current, ...body }));
@@ -1256,7 +1303,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
   app.get<RefParams>(
     '/platform/projects/:ref/storage/config/image-transformations',
     async (req, reply) => {
-      app.requireAuth(req);
+      await authorizeProjectRead(app, req, req.params.ref);
       const cfg = await loadStorageConfig(req.params.ref);
       return reply.send({ enabled: cfg.features.imageTransformation.enabled });
     },
@@ -1264,7 +1311,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
   app.patch<RefParams>(
     '/platform/projects/:ref/storage/config/image-transformations',
     async (req, reply) => {
-      app.requireAuth(req);
+      await authorizeInstanceOrg(app, req, 'instance.update', req.params.ref);
       const cfg = await loadStorageConfig(req.params.ref);
       const enabled =
         (req.body as { enabled?: boolean } | undefined)?.enabled ??
@@ -1718,9 +1765,8 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
   app.get<RefParams>('/platform/database/:ref/backups', async (req, reply) => {
     // Feature 086 US6 — real backups in the vendored-Studio Cloud shape.
     const user = app.requireAuth(req);
-    app.authorize(req, 'backup.list');
     const [inst] = await db()
-      .select({ ref: schema.supabaseInstances.ref })
+      .select({ ref: schema.supabaseInstances.ref, orgId: schema.supabaseInstances.orgId })
       .from(schema.supabaseInstances)
       .innerJoin(
         schema.organizationMembers,
@@ -1734,11 +1780,12 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
       )
       .limit(1);
     if (!inst) return reply.status(404).send({ error: 'Project not found' });
+    await app.authorizeOrg(req, 'backup.list', inst.orgId);
     return reply.send(await listBackupsForPlatform(req.params.ref));
   });
 
   app.get<RefParams>('/platform/database/:ref/backups/downloadable-backups', async (req, reply) => {
-    app.requireAuth(req);
+    await authorizeInstanceOrg(app, req, 'backup.list', req.params.ref);
     const rows = await db()
       .select({
         seq: schema.backups.seq,
@@ -1870,11 +1917,17 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
   app.get<{ Params: { ref: string; id: string } }>(
     '/platform/projects/:ref/content/folders/:id',
     async (req, reply) => {
-      app.requireAuth(req);
+      const user = app.requireAuth(req);
+      // Folders have no visibility setting: they are private to their owner.
       const [folder] = await db()
         .select()
         .from(schema.sqlSnippetFolders)
-        .where(eq(schema.sqlSnippetFolders.id, req.params.id))
+        .where(
+          and(
+            eq(schema.sqlSnippetFolders.id, req.params.id),
+            eq(schema.sqlSnippetFolders.ownerId, user.id),
+          ),
+        )
         .limit(1);
       if (!folder) return reply.status(404).send({ error: 'Folder not found' });
       return reply.send(folder);
@@ -1907,13 +1960,20 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
   app.get<{ Params: { ref: string; id: string } }>(
     '/platform/projects/:ref/content/item/:id',
     async (req, reply) => {
-      app.requireAuth(req);
+      const user = app.requireAuth(req);
       const [row] = await db()
         .select()
         .from(schema.sqlSnippets)
         .where(eq(schema.sqlSnippets.id, req.params.id))
         .limit(1);
       if (!row) return reply.status(404).send({ error: 'not found' });
+      // Another member's snippet is readable only when they shared it with this
+      // project (visibility 'project') and the caller belongs to the project's org.
+      if (row.ownerId !== user.id) {
+        const shared = row.visibility === 'project' && row.instanceRef === req.params.ref;
+        if (!shared) return reply.status(404).send({ error: 'not found' });
+        await authorizeProjectRead(app, req, req.params.ref);
+      }
       return reply.send(snippetRow(row));
     },
   );
@@ -2042,7 +2102,11 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
     const user = app.requireAuth(req);
     const body = (req.body ?? {}) as Record<string, unknown>;
     const [inst] = await db()
-      .select({ ref: schema.supabaseInstances.ref, name: schema.supabaseInstances.name })
+      .select({
+        ref: schema.supabaseInstances.ref,
+        name: schema.supabaseInstances.name,
+        orgId: schema.supabaseInstances.orgId,
+      })
       .from(schema.supabaseInstances)
       .innerJoin(
         schema.organizationMembers,
@@ -2056,6 +2120,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
       )
       .limit(1);
     if (!inst) return reply.status(404).send({ error: 'Project not found' });
+    await app.authorizeOrg(req, 'instance.update', inst.orgId);
     if (typeof body.name === 'string' && body.name.trim() && body.name.trim() !== inst.name) {
       await db()
         .update(schema.supabaseInstances)
@@ -2215,7 +2280,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
 
   // Daily request/error counts — aggregate audit log events by day (last 30 days)
   app.get<RefParams>('/platform/projects/:ref/daily-stats', async (req, reply) => {
-    app.requireAuth(req);
+    await authorizeProjectRead(app, req, req.params.ref);
     const rows = await db().execute(
       sql`SELECT date_trunc('day', created_at AT TIME ZONE 'UTC') AS day,
                  count(*) AS total_requests
@@ -2596,17 +2661,19 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
   // Feature 084 (US4) — send invitations (emails[] + role_id). Email delivery via
   // the GoTrue mailer lands in US6; the invite token is the accept link for now.
   app.post<SlugParams>('/platform/organizations/:slug/members/invitations', async (req, reply) => {
-    await app.authorizeOrg(req, 'member.invite', req.params.slug);
+    const callerRole = await app.authorizeOrg(req, 'member.invite', req.params.slug);
+    refuseProjectScopedRoles(req.body);
+    const body = (req.body ?? {}) as { emails?: string[]; role_id?: number };
+    const role = roleFromId(Number(body.role_id));
+    if (!role) return reply.status(400).send({ error: 'invalid role_id' });
+    assertCanManageRoles(callerRole, role);
     // Feature 084 US6 (FR-031) — invitations are email-delivered; refuse clearly
     // when SMTP isn't configured rather than creating an undeliverable invite.
     if (!process.env.GOTRUE_SMTP_HOST) {
       return reply.status(409).send({ error: 'email delivery is not configured (SMTP)' });
     }
     const inviter = app.requireAuth(req);
-    const body = (req.body ?? {}) as { emails?: string[]; role_id?: number };
     const emails = Array.isArray(body.emails) ? body.emails : [];
-    const role = roleFromId(Number(body.role_id));
-    if (!role) return reply.status(400).send({ error: 'invalid role_id' });
     const succeeded: string[] = [];
     const failed: { email: string; error: string }[] = [];
     for (const email of emails) {
@@ -2647,6 +2714,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
           }
         }
         succeeded.push(email);
+        await emitOrgAudit(inviter.id, 'member.invite', req.params.slug, { email, role });
         await emitWebhookEvent(db(), 'v1.organization.member.invitation.created', {
           orgId: req.params.slug,
         });
@@ -2661,7 +2729,18 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
   app.delete<{ Params: { slug: string; id: string } }>(
     '/platform/organizations/:slug/members/invitations/:id',
     async (req, reply) => {
-      await app.authorizeOrg(req, 'member.invite', req.params.slug);
+      const callerRole = await app.authorizeOrg(req, 'member.invite', req.params.slug);
+      const [inv] = await db()
+        .select({ role: schema.organizationInvitations.role })
+        .from(schema.organizationInvitations)
+        .where(
+          and(
+            eq(schema.organizationInvitations.id, req.params.id),
+            eq(schema.organizationInvitations.organizationId, req.params.slug),
+          ),
+        )
+        .limit(1);
+      assertCanManageRoles(callerRole, inv?.role ?? null);
       await db()
         .delete(schema.organizationInvitations)
         .where(
@@ -2681,12 +2760,14 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
   app.patch<{ Params: { slug: string; gotrue_id: string } }>(
     '/platform/organizations/:slug/members/:gotrue_id',
     async (req, reply) => {
-      await app.authorizeOrg(req, 'member.update-role', req.params.slug);
+      const callerRole = await app.authorizeOrg(req, 'member.update-role', req.params.slug);
+      refuseProjectScopedRoles(req.body);
       const body = (req.body ?? {}) as { role_id?: number };
       const newRole = roleFromId(Number(body.role_id));
       if (!newRole) return reply.status(400).send({ error: 'invalid role_id' });
       const current = await memberRole(req.params.slug, req.params.gotrue_id);
       if (!current) return reply.status(404).send({ error: 'member not found' });
+      assertCanManageRoles(callerRole, current, newRole);
       if (current === 'owner' && newRole !== 'owner' && (await ownerCount(req.params.slug)) <= 1) {
         return reply.status(409).send({ error: 'cannot demote the last owner' });
       }
@@ -2699,6 +2780,11 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
             eq(schema.organizationMembers.userId, req.params.gotrue_id),
           ),
         );
+      await emitOrgAudit(app.requireAuth(req).id, 'member.update-role', req.params.slug, {
+        member: req.params.gotrue_id,
+        from: current,
+        to: newRole,
+      });
       await emitWebhookEvent(db(), 'v1.organization.member.role.updated', {
         orgId: req.params.slug,
       });
@@ -2710,9 +2796,10 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
   app.delete<{ Params: { slug: string; gotrue_id: string } }>(
     '/platform/organizations/:slug/members/:gotrue_id',
     async (req, reply) => {
-      await app.authorizeOrg(req, 'member.remove', req.params.slug);
+      const callerRole = await app.authorizeOrg(req, 'member.remove', req.params.slug);
       const current = await memberRole(req.params.slug, req.params.gotrue_id);
       if (!current) return reply.status(204).send();
+      assertCanManageRoles(callerRole, current);
       if (current === 'owner' && (await ownerCount(req.params.slug)) <= 1) {
         return reply.status(409).send({ error: 'cannot remove the last owner' });
       }
@@ -2724,6 +2811,10 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
             eq(schema.organizationMembers.userId, req.params.gotrue_id),
           ),
         );
+      await emitOrgAudit(app.requireAuth(req).id, 'member.remove', req.params.slug, {
+        member: req.params.gotrue_id,
+        role: current,
+      });
       await emitWebhookEvent(db(), 'v1.organization.member.removed', { orgId: req.params.slug });
       // Feature 122 — revoke the credentials that reached this org. Runs after
       // the membership delete so the zero-org PAT check sees post-removal state.
@@ -2917,7 +3008,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.get<RefParams>('/platform/projects/:ref/disk/util', async (req, reply) => {
-    app.requireAuth(req);
+    await authorizeProjectRead(app, req, req.params.ref);
     // Query real database size from the per-instance postgres
     try {
       const rows = await withPerInstancePg(req.params.ref, async (pgClient) => {
@@ -3199,8 +3290,8 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
 
   // Reset DB password — delegates to the existing pg-password-reset service
   app.patch<RefParams>('/platform/projects/:ref/db-password', async (req, reply) => {
-    app.authorize(req, 'instance.pg-password.reset');
     const ref = req.params.ref;
+    await authorizeInstanceOrg(app, req, 'instance.pg-password.reset', ref);
     try {
       await resetPgPasswordForInstance(ref);
     } catch (err) {
@@ -3476,6 +3567,18 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
   // Feature 084 (US3) — delete an organization (owner only; refused if it owns projects).
   app.delete<SlugParams>('/platform/organizations/:slug', async (req, reply) => {
     await app.authorizeOrg(req, 'org.delete', req.params.slug);
+    // The installation's own org holds its administrators; deleting it would lock
+    // everyone out of the installation settings.
+    const [setup] = await db()
+      .select({ orgId: schema.setupState.installationOrgId })
+      .from(schema.setupState)
+      .where(eq(schema.setupState.id, 1))
+      .limit(1);
+    if (setup?.orgId === req.params.slug) {
+      return reply
+        .status(409)
+        .send({ error: "The installation's own organization cannot be deleted" });
+    }
     const [proj] = await db()
       .select({ ref: schema.supabaseInstances.ref })
       .from(schema.supabaseInstances)
@@ -3557,10 +3660,9 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
   app.post<RefParams>('/platform/database/:ref/backups/restore-physical', async (req, reply) => {
     // Feature 086 US6 — real physical restore via the existing engine + worker.
     const user = app.requireAuth(req);
-    app.authorize(req, 'backup.restore');
     const ref = req.params.ref;
     const [inst] = await db()
-      .select({ ref: schema.supabaseInstances.ref })
+      .select({ ref: schema.supabaseInstances.ref, orgId: schema.supabaseInstances.orgId })
       .from(schema.supabaseInstances)
       .innerJoin(
         schema.organizationMembers,
@@ -3571,6 +3673,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
       )
       .limit(1);
     if (!inst) return reply.status(404).send({ error: 'Project not found' });
+    await app.authorizeOrg(req, 'backup.restore', inst.orgId);
 
     const body = (req.body ?? {}) as { id?: number };
     if (typeof body.id !== 'number') {
@@ -3614,7 +3717,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.post<RefParams>('/platform/database/:ref/hook-enable', async (req, reply) => {
-    app.requireAuth(req);
+    await authorizeInstanceOrg(app, req, 'database.write', req.params.ref);
     try {
       await withPerInstancePg(req.params.ref, async (pgClient) => {
         await pgClient.query(`CREATE EXTENSION IF NOT EXISTS pg_net WITH SCHEMA extensions`);
@@ -3794,11 +3897,13 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
   app.put<{ Params: { slug: string; gotrue_id: string; role_id: string } }>(
     '/platform/organizations/:slug/members/:gotrue_id/roles/:role_id',
     async (req, reply) => {
-      await app.authorizeOrg(req, 'member.update-role', req.params.slug);
+      const callerRole = await app.authorizeOrg(req, 'member.update-role', req.params.slug);
+      refuseProjectScopedRoles(req.body);
       const newRole = roleFromId(Number(req.params.role_id));
       if (!newRole) return reply.status(400).send({ error: 'invalid role_id' });
       const current = await memberRole(req.params.slug, req.params.gotrue_id);
       if (!current) return reply.status(404).send({ error: 'member not found' });
+      assertCanManageRoles(callerRole, current, newRole);
       if (current === 'owner' && newRole !== 'owner' && (await ownerCount(req.params.slug)) <= 1) {
         return reply.status(409).send({ error: 'cannot demote the last owner' });
       }
@@ -3811,6 +3916,11 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
             eq(schema.organizationMembers.userId, req.params.gotrue_id),
           ),
         );
+      await emitOrgAudit(app.requireAuth(req).id, 'member.update-role', req.params.slug, {
+        member: req.params.gotrue_id,
+        from: current,
+        to: newRole,
+      });
       return reply.status(200).send({});
     },
   );
@@ -4005,7 +4115,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
 
   // ── Missing project endpoints ─────────────────────────────────────────────
   app.patch<RefParams>('/platform/projects/:ref/config/storage', async (req, reply) => {
-    app.requireAuth(req);
+    await authorizeInstanceOrg(app, req, 'instance.update', req.params.ref);
     const current = await loadStorageConfig(req.params.ref);
     const body = (req.body ?? {}) as Partial<typeof STORAGE_CONFIG_DEFAULTS>;
     return reply.send(await persistStorageConfig(req.params.ref, { ...current, ...body }));
@@ -4058,9 +4168,12 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
             folderId: sql`EXCLUDED.folder_id`,
             updatedAt: new Date(),
           },
+          // Only the owner's own row is updated; someone else's id matches nothing.
+          setWhere: eq(schema.sqlSnippets.ownerId, user.id),
         })
         .returning();
-      return reply.send(snippetRow(upserted!));
+      if (!upserted) return reply.status(404).send({ error: 'not found' });
+      return reply.send(snippetRow(upserted));
     }
     return reply.send(body);
   });
@@ -4212,7 +4325,10 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
   app.post<RefParams>('/platform/projects/:ref/api/graphql', async (req, reply) => {
     const user = app.requireAuth(req);
     const [inst] = await db()
-      .select({ encryptedSecrets: schema.supabaseInstances.encryptedSecrets })
+      .select({
+        encryptedSecrets: schema.supabaseInstances.encryptedSecrets,
+        orgId: schema.supabaseInstances.orgId,
+      })
       .from(schema.supabaseInstances)
       .innerJoin(
         schema.organizationMembers,
@@ -4226,6 +4342,12 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
       )
       .limit(1);
     if (!inst) return reply.status(404).send({ error: 'Project not found' });
+    // Runs with the service_role key, so a mutation needs the database write tier.
+    await app.authorizeOrg(
+      req,
+      graphqlMayWrite(req.body) ? 'database.write' : 'instance.read',
+      inst.orgId,
+    );
     const secrets = inst.encryptedSecrets
       ? (decryptJson(inst.encryptedSecrets, loadMasterKey()) as { serviceRoleKey?: string })
       : {};
@@ -4742,7 +4864,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
 
   // ── DB usage stats (Studio Database → Disk management) ───────────────────
   app.get<RefParams>('/platform/database/:ref/usage', async (req, reply) => {
-    app.requireAuth(req);
+    await authorizeProjectRead(app, req, req.params.ref);
     try {
       const rows = await withPerInstancePg(req.params.ref, async (pg) => {
         const res = await pg.query(`SELECT pg_database_size(current_database()) AS db_size`);
@@ -5101,7 +5223,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
 
   // ── Database cron jobs (pg_cron — returns empty if not installed) ─────────
   app.get<RefParams>('/platform/projects/:ref/database/cron-jobs', async (req, reply) => {
-    app.requireAuth(req);
+    await authorizeProjectRead(app, req, req.params.ref);
     try {
       const rows = await withPerInstancePg(req.params.ref, async (pg) => {
         const res = await pg.query<{
@@ -5126,7 +5248,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.get<RefParams>('/platform/projects/:ref/database/crons', async (req, reply) => {
-    app.requireAuth(req);
+    await authorizeProjectRead(app, req, req.params.ref);
     try {
       const rows = await withPerInstancePg(req.params.ref, async (pg) => {
         const res = await pg.query<{
@@ -5401,7 +5523,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
 
   // ── Database report (summary stats for Studio's Database Report page) ─────
   app.get<RefParams>('/platform/projects/:ref/database/report', async (req, reply) => {
-    app.requireAuth(req);
+    await authorizeProjectRead(app, req, req.params.ref);
     try {
       const rows = await withPerInstancePg(req.params.ref, async (pg) => {
         const res = await pg.query<{

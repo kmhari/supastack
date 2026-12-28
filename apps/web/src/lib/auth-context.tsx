@@ -5,6 +5,7 @@ export interface User {
   userId: string;
   email: string;
   role: DashboardRole;
+  installationAdmin: boolean;
 }
 
 interface AuthState {

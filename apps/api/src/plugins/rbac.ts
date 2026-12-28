@@ -43,11 +43,36 @@ export const rbacPlugin: FastifyPluginAsync = fp(async function rbacPlugin(app) 
       return role;
     },
   );
+
+  // Installation-wide actions (admin console, backup store, TLS, pooler
+  // reconciler, the installation audit log): the caller must be an owner or
+  // administrator of the installation's own org — the one setup created. Owning
+  // some other org does not count. Before setup has named that org, nobody passes.
+  app.decorate(
+    'authorizeInstallation',
+    async function authorizeInstallation(req: FastifyRequest, action: Action): Promise<Role> {
+      app.requireAuth(req);
+      const [row] = await db()
+        .select({ orgId: schema.setupState.installationOrgId })
+        .from(schema.setupState)
+        .where(eq(schema.setupState.id, 1))
+        .limit(1);
+      if (!row?.orgId) throw errors.forbidden('the installation has no administrators yet');
+      const role = await app.authorizeOrg(req, action, row.orgId);
+      if (role !== 'owner' && role !== 'administrator') {
+        throw errors.forbidden(
+          `'${action}' needs an owner or administrator of the installation's organization`,
+        );
+      }
+      return role;
+    },
+  );
 });
 
 declare module 'fastify' {
   interface FastifyInstance {
     authorize(req: FastifyRequest, action: Action): void;
     authorizeOrg(req: FastifyRequest, action: Action, orgId: string): Promise<Role>;
+    authorizeInstallation(req: FastifyRequest, action: Action): Promise<Role>;
   }
 }

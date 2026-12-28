@@ -12,6 +12,7 @@ import {
   type S3StoreConfig,
 } from '@supastack/backup-store';
 import { signDownloadToken, verifyDownloadToken } from '../services/download-tokens.js';
+import { authorizeInstanceOrg } from '../services/project-store.js';
 
 const REDIS_URL = process.env.REDIS_URL!;
 const BACKUPS_DIR = process.env.BACKUPS_DIR ?? '/var/selfbase/backups';
@@ -45,7 +46,7 @@ async function resolveStore(): Promise<{ kind: 'local' | 's3'; store: BackupStor
 export const backupsRoutes: FastifyPluginAsync = async (app) => {
   // ─── LIST ────────────────────────────────────────────────────────────────
   app.get<{ Params: { ref: string } }>('/instances/:ref/backups', async (req, reply) => {
-    app.authorize(req, 'backup.list');
+    await authorizeInstanceOrg(app, req, 'backup.list', req.params.ref);
     const rows = await db()
       .select({
         id: schema.backups.id,
@@ -65,7 +66,7 @@ export const backupsRoutes: FastifyPluginAsync = async (app) => {
         ...r,
         downloadUrl:
           r.status === 'completed'
-            ? `/api/v1/instances/${req.params.ref}/backups/${r.id}/download?t=${signDownloadToken(r.id)}`
+            ? `/api/v1/instances/${req.params.ref}/backups/${r.id}/download?t=${signDownloadToken(req.params.ref, r.id)}`
             : null,
       })),
     );
@@ -73,16 +74,9 @@ export const backupsRoutes: FastifyPluginAsync = async (app) => {
 
   // ─── CREATE (on-demand) ──────────────────────────────────────────────────
   app.post<{ Params: { ref: string } }>('/instances/:ref/backups', async (req, reply) => {
-    app.authorize(req, 'backup.create');
     const user = app.requireAuth(req);
     const ref = req.params.ref;
-    // Sanity-check the instance exists.
-    const [inst] = await db()
-      .select({ ref: schema.supabaseInstances.ref })
-      .from(schema.supabaseInstances)
-      .where(eq(schema.supabaseInstances.ref, ref))
-      .limit(1);
-    if (!inst) throw errors.notFound(`instance ${ref} not found`);
+    await authorizeInstanceOrg(app, req, 'backup.create', ref);
 
     await db().insert(schema.auditLog).values({
       actorUserId: user.id,
@@ -98,9 +92,9 @@ export const backupsRoutes: FastifyPluginAsync = async (app) => {
   app.get<{ Params: { ref: string; id: string }; Querystring: { t?: string } }>(
     '/instances/:ref/backups/:id/download',
     async (req, reply) => {
-      app.authorize(req, 'backup.download');
+      await authorizeInstanceOrg(app, req, 'backup.download', req.params.ref);
       const token = req.query.t;
-      if (!token || !verifyDownloadToken(token, req.params.id)) {
+      if (!token || !verifyDownloadToken(token, req.params.ref, req.params.id)) {
         throw errors.forbidden('signed download token invalid or expired');
       }
       const [row] = await db()

@@ -10,11 +10,14 @@ vi.mock('drizzle-orm', () => ({
 
 // Configurable result for `select().from().where().limit()` (org reselect / project check).
 let limitResult: unknown[] = [];
+// Rows written through db().insert (the audit log).
+const inserted: unknown[] = [];
 
 vi.mock('@supastack/db', () => ({
   db: () => ({
     transaction: async (cb: (tx: unknown) => unknown) =>
       cb({ insert: () => ({ values: async () => undefined, onConflictDoNothing: () => ({}) }) }),
+    insert: () => ({ values: async (v: unknown) => void inserted.push(v) }),
     select: () => ({ from: () => ({ where: () => ({ limit: async () => limitResult }) }) }),
     update: () => ({ set: () => ({ where: async () => undefined }) }),
     delete: () => ({ where: async () => undefined }),
@@ -25,6 +28,8 @@ vi.mock('@supastack/db', () => ({
     supabaseInstances: {},
     organizationInvitations: {},
     users: {},
+    auditLog: {},
+    setupState: {},
   },
 }));
 
@@ -61,6 +66,10 @@ describe('Organizations CRUD (feature 084 US3)', () => {
     expect(body.slug).toBe(body.id);
     expect(body.name).toBe('Acme');
     expect(body.pending_payment_intent_secret).toBeNull();
+    // the org's audit log records who created it
+    expect(inserted).toContainEqual(
+      expect.objectContaining({ action: 'org.create', targetKind: 'org', targetId: body.id }),
+    );
     await app.close();
   });
 
@@ -92,6 +101,18 @@ describe('Organizations CRUD (feature 084 US3)', () => {
       url: '/platform/organizations/abcdefghijklmnopqrst',
     });
     expect(res.statusCode).toBe(204);
+    await app.close();
+  });
+
+  it("sad: the installation's own org cannot be deleted → 409", async () => {
+    limitResult = [{ orgId: 'abcdefghijklmnopqrst' }]; // setup_state names this org
+    const app = await buildApp();
+    const res = await app.inject({
+      method: 'DELETE',
+      url: '/platform/organizations/abcdefghijklmnopqrst',
+    });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error).toMatch(/installation/);
     await app.close();
   });
 

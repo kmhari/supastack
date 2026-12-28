@@ -17,13 +17,13 @@ import { getConfig, saveConfigOnly } from '../../services/runtime-config-store.j
 export const realtimeConfigRoutes: FastifyPluginAsync = async (app) => {
   app.get<{ Params: { ref: string } }>('/projects/:ref/config/realtime', async (req) => {
     const user = app.requireAuth(req);
-    app.authorize(req, 'data_api_config.read');
     const inst = await getProjectByRef(user.id, req.params.ref);
     if (!inst) {
       throw new ManagementApiError(404, 'Project not found', 'not_found', {
         ref: req.params.ref,
       });
     }
+    await app.authorizeOrg(req, 'data_api_config.read', inst.orgId);
     return {
       // upstream requires every key; null means "not set, realtime's own default"
       private_only: null,

@@ -16,13 +16,13 @@ import { getConfig, getPlaintextConfig, patchConfig } from '../../services/runti
 export const authConfigRoutes: FastifyPluginAsync = async (app) => {
   app.get<{ Params: { ref: string } }>('/projects/:ref/config/auth', async (req) => {
     const user = app.requireAuth(req);
-    app.authorize(req, 'auth_config.read');
     const inst = await getProjectByRef(user.id, req.params.ref);
     if (!inst) {
       throw new ManagementApiError(404, 'Project not found', 'not_found', {
         ref: req.params.ref,
       });
     }
+    await app.authorizeOrg(req, 'auth_config.read', inst.orgId);
     // GET is served from the persisted snapshot (or defaults). Project
     // state is informational only — paused projects still return their
     // last-known config (spec edge case).
@@ -31,13 +31,13 @@ export const authConfigRoutes: FastifyPluginAsync = async (app) => {
 
   app.get<{ Params: { ref: string } }>('/projects/:ref/config/auth/reveal', async (req) => {
     const user = app.requireAuth(req);
-    app.authorize(req, 'auth_config.read');
     const inst = await getProjectByRef(user.id, req.params.ref);
     if (!inst) {
       throw new ManagementApiError(404, 'Project not found', 'not_found', {
         ref: req.params.ref,
       });
     }
+    await app.authorizeOrg(req, 'auth_config.read', inst.orgId);
     await db()
       .insert(schema.auditLog)
       .values({

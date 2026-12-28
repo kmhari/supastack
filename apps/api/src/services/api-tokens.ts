@@ -1,4 +1,5 @@
 import { schema } from '@supastack/db';
+import { errors } from '@supastack/shared';
 import type { ExtractTablesWithRelations } from 'drizzle-orm';
 import type { NodePgDatabase, NodePgTransaction } from 'drizzle-orm/node-postgres';
 import { createHash, randomBytes } from 'node:crypto';
@@ -105,6 +106,18 @@ export function clampDataPlaneExp(
 export function patExpiryFor(source: 'manual' | 'cli' | 'studio', now = new Date()): Date {
   const days = source === 'studio' ? PAT_STUDIO_MAX_DAYS : PAT_ABSOLUTE_MAX_DAYS;
   return new Date(now.getTime() + days * 24 * 60 * 60 * 1000);
+}
+
+/**
+ * A request authenticated by a personal access token cannot create another one,
+ * so a token cannot keep renewing itself past its expiry. Sign in to create one.
+ */
+export function refuseTokenMintByToken(user: { tokenId?: string }): void {
+  if (user.tokenId) {
+    throw errors.forbidden(
+      'a personal access token cannot create another token; sign in to the dashboard to create one',
+    );
+  }
 }
 
 export async function mintApiToken(

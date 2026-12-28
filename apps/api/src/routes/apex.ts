@@ -92,7 +92,9 @@ async function buildStatus(): Promise<ApexStatus> {
 
 export const apexRoutes: FastifyPluginAsync = async (app) => {
   app.get<{ Querystring: { probe?: string } }>('/apex', async (req, reply) => {
-    app.authorize(req, 'org.read');
+    // Any signed-in user: the apex is the domain they are already on, and the
+    // docs pages build their snippets from it. Changing anything is admin-only.
+    app.requireAuth(req);
     // probe=0: return the apex + expected IP WITHOUT any DNS lookups. The
     // setup wizard uses this for its initial render (it needs the values to
     // DISPLAY the records) — querying DNS before the operator has added the
@@ -131,7 +133,7 @@ export const apexRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.post('/apex/recheck', async (req, reply) => {
-    app.authorize(req, 'org.update');
+    await app.authorizeInstallation(req, 'org.update');
     try {
       await reloadCaddy();
     } catch (err) {
@@ -141,7 +143,7 @@ export const apexRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.post('/apex/issue', async (req, reply) => {
-    app.authorize(req, 'org.update');
+    await app.authorizeInstallation(req, 'org.update');
 
     try {
       await reloadCaddy();

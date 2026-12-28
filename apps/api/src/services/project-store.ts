@@ -7,7 +7,9 @@
  * need to be re-touched when scoping is added.
  */
 import { and, eq } from 'drizzle-orm';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { db, schema } from '@supastack/db';
+import { errors, type Action, type Role } from '@supastack/shared';
 
 type InstanceRow = typeof schema.supabaseInstances.$inferSelect;
 
@@ -47,4 +49,25 @@ export async function getProjectByRef(userId: string, ref: string): Promise<Inst
     )
     .limit(1);
   return rows[0]?.supabase_instances ?? null;
+}
+
+/**
+ * Feature 084 (US5) — authorize an action against the project's OWNING org
+ * (ref → org_id → the caller's role in that org). Unknown ref → 404; a caller
+ * outside that org → 403 (from `authorizeOrg`). Returns the caller's role there.
+ */
+export async function authorizeInstanceOrg(
+  app: FastifyInstance,
+  req: FastifyRequest,
+  action: Action,
+  ref: string,
+): Promise<Role> {
+  app.requireAuth(req); // 401 before any lookup, so an anonymous caller learns nothing
+  const [row] = await db()
+    .select({ orgId: schema.supabaseInstances.orgId })
+    .from(schema.supabaseInstances)
+    .where(eq(schema.supabaseInstances.ref, ref))
+    .limit(1);
+  if (!row) throw errors.notFound(`instance ${ref} not found`);
+  return app.authorizeOrg(req, action, row.orgId);
 }

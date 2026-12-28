@@ -63,7 +63,9 @@ The wildcard certificate is valid for 90 days. Expiry status (days left + a rene
 inside the last 30 days) is visible on the admin console's **Certs** page
 (`https://<apex>/admin/certs`) and via `GET /api/v1/wildcard-certs/status`.
 
-To renew, repeat the issuance flow with fresh challenge values (admin token required):
+To renew, repeat the issuance flow with fresh challenge values. The token must belong to an
+installation admin (an Owner or Administrator of the org setup created — see
+[access-control.md](./access-control.md)):
 
 ```bash
 # 1. Start a new order — returns the new TXT challenge values

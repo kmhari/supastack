@@ -24,7 +24,7 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { db } from '@supastack/db';
 import { CliLoginMintRequestSchema } from '@supastack/shared';
-import { mintApiToken } from '../services/api-tokens.js';
+import { mintApiToken, refuseTokenMintByToken } from '../services/api-tokens.js';
 import {
   encryptForClient,
   generateDeviceCode,
@@ -35,6 +35,7 @@ import { putSession, sessionExists } from '../services/cli-login-store.js';
 export const cliLoginRoutes: FastifyPluginAsync = async (app) => {
   app.post('/api/v1/cli/login', async (req, reply) => {
     const user = app.requireAuth(req);
+    refuseTokenMintByToken(user);
 
     const parsed = CliLoginMintRequestSchema.safeParse(req.body);
     if (!parsed.success) {

@@ -140,7 +140,7 @@ export const apiTokens = pgTable('api_tokens', {
 export const credentialRevocations = pgTable('credential_revocations', {
   id: uuid('id').defaultRandom().primaryKey(),
   userId: uuid('user_id').notNull(),
-  organizationId: uuid('organization_id'),
+  organizationId: text('organization_id'),
   reason: text('reason').notNull(),
   actorUserId: uuid('actor_user_id'),
   patsRevoked: integer('pats_revoked').notNull().default(0),
@@ -154,6 +154,11 @@ export const setupState = pgTable(
   {
     id: integer('id').primaryKey().default(1),
     completedAt: timestamp('completed_at', { withTimezone: true }),
+    // The org setup created. Its owners and administrators run installation-wide
+    // settings (migration 0032).
+    installationOrgId: text('installation_org_id').references(() => organizations.id, {
+      onDelete: 'set null',
+    }),
   },
   (t) => ({ singleton: check('setup_state_singleton', sql`${t.id} = 1`) }),
 );

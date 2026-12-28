@@ -41,14 +41,10 @@ ok "bad-pat-401" 401 "$(curl -sS -o /dev/null -w '%{http_code}' -H 'authorizatio
 # ── Studio token UI alias resolves the same api_tokens store ─────────────────
 ok "platform-access-tokens-200" 200 "$(curl -sS -o /dev/null -w '%{http_code}' "${PAT_AUTH[@]}" "${BASE}/platform/profile/access-tokens")"
 
-# Create + revoke a token via the platform alias (round-trips the real store).
-CREATED=$(curl -sS -X POST "${PAT_AUTH[@]}" -H 'content-type: application/json' \
-  -d '{"name":"cli-mcp-regression"}' "${BASE}/platform/profile/access-tokens")
-echo "$CREATED" | grep -qE '"token":"sbp_[a-f0-9]{40}"' && ok "platform-token-create" yes yes || ok "platform-token-create" yes no
-NEW_ID=$(printf '%s' "$CREATED" | grep -o '"id":"[^"]*"' | head -1 | cut -d'"' -f4)
-if [ -n "$NEW_ID" ]; then
-  ok "platform-token-revoke-204" 204 "$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE "${PAT_AUTH[@]}" "${BASE}/platform/profile/access-tokens/${NEW_ID}")"
-fi
+# A PAT cannot create another token (tokens are minted from a dashboard
+# session only), so token creation through the platform alias is refused.
+ok "platform-token-create-by-pat-403" 403 "$(curl -sS -o /dev/null -w '%{http_code}' -X POST "${PAT_AUTH[@]}" \
+  -H 'content-type: application/json' -d '{"name":"cli-mcp-regression"}' "${BASE}/platform/profile/access-tokens")"
 
 # ── MCP: discovery reachable; full OAuth round-trip is in mcp-roundtrip.sh ────
 ok "mcp-protected-resource-discovery" 200 \

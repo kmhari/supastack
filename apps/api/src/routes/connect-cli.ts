@@ -16,7 +16,7 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { db } from '@supastack/db';
 import { errors, getApex } from '@supastack/shared';
-import { mintApiToken } from '../services/api-tokens.js';
+import { mintApiToken, refuseTokenMintByToken } from '../services/api-tokens.js';
 
 interface MintBody {
   label?: string;
@@ -48,6 +48,7 @@ export const connectCliRoutes: FastifyPluginAsync = async (app) => {
   // ─── POST /cli/mint-token ─────────────────────────────────────────────
   app.post('/cli/mint-token', async (req, reply) => {
     const user = app.requireAuth(req);
+    refuseTokenMintByToken(user);
     const body = (req.body ?? {}) as MintBody;
     const label = (body.label?.trim() || `cli-${new Date().toISOString().slice(0, 10)}`).slice(
       0,

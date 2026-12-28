@@ -2,19 +2,25 @@ import type { FastifyPluginAsync } from 'fastify';
 import { and, desc, eq, isNull } from 'drizzle-orm';
 import { db, schema } from '@supastack/db';
 import { schemas, errors } from '@supastack/shared';
-import { mintApiToken } from '../services/api-tokens.js';
+import { mintApiToken, refuseTokenMintByToken } from '../services/api-tokens.js';
 
 // Feature 084 — login/logout moved to the real GoTrue at /auth/v1/{token,logout}.
 // This route keeps /auth/me (identity echo) + PAT (sbp_) management only.
 export const authRoutes: FastifyPluginAsync = async (app) => {
   app.get('/auth/me', async (req, reply) => {
     const user = app.requireAuth(req);
-    return reply.send({ userId: user.id, email: user.email, role: user.role });
+    // installationAdmin drives the admin console's sign-in gate (apps/web AdminGuard).
+    const installationAdmin = await app
+      .authorizeInstallation(req, 'admin.console.read')
+      .then(() => true)
+      .catch(() => false);
+    return reply.send({ userId: user.id, email: user.email, role: user.role, installationAdmin });
   });
 
   // ─── tokens (per-user) ────────────────────────────────────────────────────
   app.post('/auth/tokens', async (req, reply) => {
     const user = app.requireAuth(req);
+    refuseTokenMintByToken(user);
     const body = schemas.TokenCreateRequest.parse(req.body);
     const { raw, id } = await mintApiToken(db(), user.id, body.label);
     await db()

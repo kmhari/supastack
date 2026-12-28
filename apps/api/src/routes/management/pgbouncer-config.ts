@@ -20,13 +20,13 @@ import { getConfig, saveConfigOnly } from '../../services/runtime-config-store.j
 export const pgbouncerConfigRoutes: FastifyPluginAsync = async (app) => {
   app.get<{ Params: { ref: string } }>('/projects/:ref/config/database/pgbouncer', async (req) => {
     const user = app.requireAuth(req);
-    app.authorize(req, 'data_api_config.read');
     const inst = await getProjectByRef(user.id, req.params.ref);
     if (!inst) {
       throw new ManagementApiError(404, 'Project not found', 'not_found', {
         ref: req.params.ref,
       });
     }
+    await app.authorizeOrg(req, 'data_api_config.read', inst.orgId);
     return getConfig(req.params.ref, 'pgbouncer');
   });
 

@@ -176,15 +176,3 @@ describe('getDashboardToken (localStorage session reuse)', () => {
     expect(apiMod.getDashboardToken()).toBeNull();
   });
 });
-
-describe('isInstallationAdmin (role gate)', () => {
-  it('grants owner + administrator', () => {
-    expect(apiMod.isInstallationAdmin('owner')).toBe(true);
-    expect(apiMod.isInstallationAdmin('administrator')).toBe(true);
-  });
-  it('denies developer, read_only, legacy admin/member, and nullish', () => {
-    for (const r of ['developer', 'read_only', 'admin', 'member', null, undefined, '']) {
-      expect(apiMod.isInstallationAdmin(r)).toBe(false);
-    }
-  });
-});

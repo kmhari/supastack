@@ -45,19 +45,29 @@ vi.mock('@supastack/crypto', () => ({
   loadMasterKey: () => Buffer.alloc(32),
 }));
 
-vi.mock('../../src/services/api-tokens.js', () => ({
-  mintApiToken: async () => ({
-    raw: `sbp_${'a'.repeat(40)}`,
-    id: 'tok-new',
-    prefix: 'sbp_aaaaaaaa',
-  }),
+const minted = vi.hoisted(() => ({ count: 0 }));
+vi.mock('../../src/services/api-tokens.js', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  mintApiToken: async () => {
+    minted.count++;
+    return { raw: `sbp_${'a'.repeat(40)}`, id: 'tok-new', prefix: 'sbp_aaaaaaaa' };
+  },
 }));
 
 const { platformMiscRoutes } = await import('../../src/routes/platform-misc.js');
 
-async function buildApp(): Promise<FastifyInstance> {
+/** tokenId set = the request was authenticated by a personal access token. */
+async function buildApp(tokenId?: string): Promise<FastifyInstance> {
   const app = Fastify();
-  app.decorate('requireAuth', () => ({ id: 'u1', email: 'op@x.dev', role: 'owner' as const }));
+  app.setErrorHandler((err, _req, reply) =>
+    reply.status((err as { statusCode?: number }).statusCode ?? 500).send({ error: err.message }),
+  );
+  app.decorate('requireAuth', () => ({
+    id: 'u1',
+    email: 'op@x.dev',
+    role: 'owner' as const,
+    tokenId,
+  }));
   await app.register(platformMiscRoutes);
   return app;
 }
@@ -88,6 +98,20 @@ describe('/platform/profile/access-tokens (feature 084 US2 — PAT alias)', () =
     expect(body.token).toMatch(/^sbp_[a-f0-9]{40}$/);
     expect(body.token_alias).toBe('sbp_aaaaaaaa');
     expect(body.scope).toBe('V0');
+    await app.close();
+  });
+
+  it('sad: a request authenticated by a personal access token cannot create a token → 403', async () => {
+    const before = minted.count;
+    const app = await buildApp('tok-existing');
+    for (const url of [
+      '/platform/profile/access-tokens',
+      '/platform/profile/scoped-access-tokens',
+    ]) {
+      const res = await app.inject({ method: 'POST', url, payload: { name: 'x' } });
+      expect(res.statusCode).toBe(403);
+    }
+    expect(minted.count).toBe(before);
     await app.close();
   });
 

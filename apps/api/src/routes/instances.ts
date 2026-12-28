@@ -2,11 +2,11 @@ import { decryptJson, generateRef, loadMasterKey } from '@supastack/crypto';
 import { allocatePorts, assignPortsToInstance, db, schema } from '@supastack/db';
 import { composePs } from '@supastack/docker-control';
 import {
+  can,
   canTransition,
   errors,
   getApex,
   schemas,
-  type Action,
   type InstanceState,
   type Role,
 } from '@supastack/shared';
@@ -17,6 +17,7 @@ import type { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest 
 import { Redis } from 'ioredis';
 import path from 'node:path';
 import { probeHttpsCert } from '../services/cert-probe.js';
+import { authorizeInstanceOrg } from '../services/project-store.js';
 import {
   encryptInstanceSecrets,
   generateInstanceSecrets,
@@ -82,34 +83,40 @@ function instanceUrls(ref: string, apex: string | null) {
 export const instancesRoutes: FastifyPluginAsync = async (app) => {
   // ─── LIST ────────────────────────────────────────────────────────────────
   app.get<{ Querystring: { status?: string } }>('/instances', async (req, reply) => {
-    app.authorize(req, 'instance.list');
     const user = app.requireAuth(req);
 
+    // Only projects in the caller's orgs, each projected with the caller's role
+    // in that project's org.
     const statusFilter = req.query.status;
-    const baseQuery = db()
-      .select()
+    const member = eq(schema.organizationMembers.userId, user.id);
+    const rows = await db()
+      .select({ inst: schema.supabaseInstances, role: schema.organizationMembers.role })
       .from(schema.supabaseInstances)
+      .innerJoin(
+        schema.organizationMembers,
+        eq(schema.organizationMembers.organizationId, schema.supabaseInstances.orgId),
+      )
+      .where(
+        statusFilter
+          ? and(member, eq(schema.supabaseInstances.status, statusFilter as InstanceState))
+          : member,
+      )
       .orderBy(desc(schema.supabaseInstances.createdAt));
 
-    const rows = statusFilter
-      ? await db()
-          .select()
-          .from(schema.supabaseInstances)
-          .where(eq(schema.supabaseInstances.status, statusFilter as InstanceState))
-          .orderBy(desc(schema.supabaseInstances.createdAt))
-      : await baseQuery;
-
     const apex = await getApex();
-    return reply.send(rows.map((r) => projectRow(r, apex, user.role)));
+    return reply.send(
+      rows
+        .filter((r) => can(r.role as Role, 'instance.list'))
+        .map((r) => projectRow(r.inst, apex, r.role as Role)),
+    );
   });
 
   // ─── GET one ─────────────────────────────────────────────────────────────
   app.get<{ Params: { ref: string } }>('/instances/:ref', async (req, reply) => {
-    await authorizeInstanceOrg(app, req, 'instance.read', req.params.ref);
-    const user = app.requireAuth(req);
+    const role = await authorizeInstanceOrg(app, req, 'instance.read', req.params.ref);
     const row = await fetchInstance(req.params.ref);
     const apex = await getApex();
-    const projected = projectRow(row, apex, user.role);
+    const projected = projectRow(row, apex, role);
     // Probe the per-instance HTTPS endpoint so the UI can hide the
     // public URL/Studio link until Let's Encrypt has issued a real
     // cert. Cheap: handshake against caddy:443 inside the docker
@@ -234,7 +241,7 @@ export const instancesRoutes: FastifyPluginAsync = async (app) => {
 
   // ─── PATCH (rename / backup config) ──────────────────────────────────────
   app.patch<{ Params: { ref: string } }>('/instances/:ref', async (req, reply) => {
-    await authorizeInstanceOrg(app, req, 'instance.update', req.params.ref);
+    const role = await authorizeInstanceOrg(app, req, 'instance.update', req.params.ref);
     const body = schemas.InstancePatchRequest.parse(req.body);
     const row = await fetchInstance(req.params.ref);
     await db()
@@ -250,8 +257,7 @@ export const instancesRoutes: FastifyPluginAsync = async (app) => {
       .where(eq(schema.supabaseInstances.ref, row.ref));
     const updated = await fetchInstance(row.ref);
     const apex = await getApex();
-    const user = app.requireAuth(req);
-    return reply.send(projectRow(updated, apex, user.role));
+    return reply.send(projectRow(updated, apex, role));
   });
 
   // ─── LIFECYCLE (pause / resume / restart / delete) ───────────────────────
@@ -435,24 +441,6 @@ function projectRow(
     ...base,
     ports: { kong: row.portKong, studio: row.portStudio },
   };
-}
-
-// Feature 084 (US5) — authorize an action against the project's OWNING org
-// (resolve ref → org_id → the caller's role in that org). Replaces the global
-// transitional-role check so a member of org A can't act on org B's project.
-async function authorizeInstanceOrg(
-  app: FastifyInstance,
-  req: FastifyRequest,
-  action: Action,
-  ref: string,
-): Promise<void> {
-  const [row] = await db()
-    .select({ orgId: schema.supabaseInstances.orgId })
-    .from(schema.supabaseInstances)
-    .where(eq(schema.supabaseInstances.ref, ref))
-    .limit(1);
-  if (!row) throw errors.notFound(`instance ${ref} not found`);
-  await app.authorizeOrg(req, action, row.orgId);
 }
 
 async function enqueueLifecycle(

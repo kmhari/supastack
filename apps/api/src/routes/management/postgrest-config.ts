@@ -17,13 +17,13 @@ import { getConfig, patchConfig } from '../../services/runtime-config-store.js';
 export const postgrestConfigRoutes: FastifyPluginAsync = async (app) => {
   app.get<{ Params: { ref: string } }>('/projects/:ref/postgrest', async (req) => {
     const user = app.requireAuth(req);
-    app.authorize(req, 'data_api_config.read');
     const inst = await getProjectByRef(user.id, req.params.ref);
     if (!inst) {
       throw new ManagementApiError(404, 'Project not found', 'not_found', {
         ref: req.params.ref,
       });
     }
+    await app.authorizeOrg(req, 'data_api_config.read', inst.orgId);
     const config = await getConfig(req.params.ref, 'postgrest');
     // Inject jwt_secret from encryptedSecrets — PostgrestConfigWithJWTSecretResponse
     const [row] = await db()
