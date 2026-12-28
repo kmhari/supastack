@@ -51,8 +51,8 @@ describe('instanceToProject', () => {
 describe('instanceApiKeys', () => {
   it('returns both anon + service_role rows', () => {
     expect(instanceApiKeys({ anonKey: 'ANON', serviceRoleKey: 'SRV' })).toEqual([
-      { name: 'anon', api_key: 'ANON' },
-      { name: 'service_role', api_key: 'SRV' },
+      { name: 'anon', api_key: 'ANON', id: 'anon', type: 'legacy' },
+      { name: 'service_role', api_key: 'SRV', id: 'service_role', type: 'legacy' },
     ]);
   });
 });

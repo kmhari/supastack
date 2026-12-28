@@ -312,6 +312,9 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
         'billing:invoices',
         'billing:payment_methods',
         'projects:transfer',
+        // No third-party auth here (it needs each project's services to trust
+        // the provider's keys), so hide the tab instead of a form that fails.
+        'authentication:third_party_auth',
       ],
       auth0_id: `supastack|${id}`,
       first_name: '',
@@ -345,6 +348,9 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
         'billing:invoices',
         'billing:payment_methods',
         'projects:transfer',
+        // No third-party auth here (it needs each project's services to trust
+        // the provider's keys), so hide the tab instead of a form that fails.
+        'authentication:third_party_auth',
       ],
       auth0_id: `supastack|${id}`,
       first_name: '',

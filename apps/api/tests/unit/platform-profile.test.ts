@@ -114,7 +114,7 @@ describe('GET /platform/profile/permissions/v2', () => {
     const app = await buildApp(true);
     const res = await app.inject({ method: 'GET', url: '/platform/profile/permissions/v2' });
     const [org] = (res.json() as Body).organizations;
-    expect(new Set(org!.permissions).size).toBe(103);
+    expect(new Set(org!.permissions).size).toBe(102);
     // What the api-keys, logs and SQL screens ask for.
     for (const id of ['api_gateway_keys_read', 'analytics_logs_read', 'database_write'])
       expect(org!.permissions).toContain(id);
@@ -139,10 +139,37 @@ describe('GET /platform/profile/permissions/v2', () => {
     for (const id of ['database_write', 'members_write', 'audit_logs_read'])
       expect(readOnly).not.toContain(id);
     // developer: project writes, not org administration.
-    for (const id of ['database_write', 'audit_logs_read', 'organization_projects_create'])
+    // auth_signing_keys_write: rbac.ts gives signing_keys.write from developer up.
+    for (const id of [
+      'database_write',
+      'audit_logs_read',
+      'organization_projects_create',
+      'auth_signing_keys_write',
+    ])
       expect(developer).toContain(id);
+    expect(readOnly).not.toContain('auth_signing_keys_write');
     for (const id of ['members_write', 'billing_write']) expect(developer).not.toContain(id);
-    expect(administrator).toHaveLength(103);
+    expect(administrator).toHaveLength(102);
+    await app.close();
+  });
+
+  it('sad: no role gets the API-key write id — the API Keys page stays read-only', async () => {
+    memberships = [
+      { orgId: 'orgaaaaaaaaaaaaaaaaa', role: 'owner' },
+      { orgId: 'orgbbbbbbbbbbbbbbbbb', role: 'administrator' },
+      { orgId: 'orgccccccccccccccccc', role: 'developer' },
+      { orgId: 'orgddddddddddddddddd', role: 'read_only' },
+    ];
+    const app = await buildApp(true);
+    const res = await app.inject({ method: 'GET', url: '/platform/profile/permissions/v2' });
+    const orgs = (res.json() as Body).organizations;
+    expect(orgs).toHaveLength(4);
+    for (const { permissions } of orgs) {
+      expect(permissions).not.toContain('api_gateway_keys_write');
+      // The pages and their GETs still need the read ids.
+      expect(permissions).toContain('auth_signing_keys_read');
+      expect(permissions).toContain('api_gateway_keys_read');
+    }
     await app.close();
   });
 
@@ -194,6 +221,8 @@ describe('profile disabled_features', () => {
       expect(res.json().disabled_features).not.toContain('database:replication');
       // billing stays hidden
       expect(res.json().disabled_features).toContain('billing:invoices');
+      // no third-party auth backend, so its tab is hidden too
+      expect(res.json().disabled_features).toContain('authentication:third_party_auth');
       await app.close();
     },
   );

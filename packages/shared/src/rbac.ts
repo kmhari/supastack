@@ -113,6 +113,9 @@ export const ACTIONS = [
   // platform webhooks: read shows custom header values and receiver responses
   'webhook.read',
   'webhook.write',
+  // JWT signing keys (Studio Project Settings > JWT Keys)
+  'signing_keys.read',
+  'signing_keys.write',
 ] as const;
 export type Action = (typeof ACTIONS)[number];
 
@@ -146,6 +149,9 @@ const READ_ONLY: Action[] = [
   'replication.read',
   'log_config.read',
   'advisors.run',
+  // the legacy key's response carries the project's JWT secret, which
+  // reveal-credentials already shows this tier
+  'signing_keys.read',
 ];
 
 const DEVELOPER_EXTRA: Action[] = [
@@ -173,6 +179,8 @@ const DEVELOPER_EXTRA: Action[] = [
   'replication.write',
   'log_config.write',
   'webhook.read',
+  // same tier as auth_config.write, and as Studio's auth_signing_keys_write for developers
+  'signing_keys.write',
 ];
 
 const ADMIN_EXTRA: Action[] = [

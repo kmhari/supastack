@@ -61,8 +61,8 @@ export function instanceApiKeys(
   secrets: Pick<InstanceSecrets, 'anonKey' | 'serviceRoleKey'>,
 ): ApiKey[] {
   return [
-    { name: 'anon', api_key: secrets.anonKey },
-    { name: 'service_role', api_key: secrets.serviceRoleKey },
+    { name: 'anon', api_key: secrets.anonKey, id: 'anon', type: 'legacy' },
+    { name: 'service_role', api_key: secrets.serviceRoleKey, id: 'service_role', type: 'legacy' },
   ];
 }
 

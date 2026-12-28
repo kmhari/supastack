@@ -129,15 +129,28 @@ export const FGA_ROLE = {
  * RBAC matrix (`can()` in @supastack/shared) stays authoritative.
  */
 export function fgaPermissionsForRole(role: Role): readonly string[] {
-  if (role === 'owner' || role === 'administrator') return FGA_PERMISSION_IDS;
-  if (role === 'developer') return FGA_PERMISSION_IDS.filter((id) => !ORG_ADMIN_WRITES.has(id));
+  const served = FGA_PERMISSION_IDS.filter((id) => !NOT_SERVED.has(id));
+  if (role === 'owner' || role === 'administrator') return served;
+  if (role === 'developer') return served.filter((id) => !ORG_ADMIN_WRITES.has(id));
   // read_only: reads (secrets included — rbac.ts grants it reveal-credentials
   // and instance.secrets.read) plus creating an org of its own; `audit.read`
   // starts at developer.
-  return FGA_PERMISSION_IDS.filter(
+  return served.filter(
     (id) => id === 'organizations_create' || (id.endsWith('_read') && id !== 'audit_logs_read'),
   );
 }
+
+/**
+ * Write ids whose endpoints we do not serve, withheld from every role so
+ * Studio disables the control instead of letting it call a 501. Each id gates
+ * only the operations listed (packages/api-types/types/fga-requirements.ts
+ * upstream), so nothing that works is switched off.
+ *
+ * api_gateway_keys_write: the four API-key writes (POST …/api-keys, PATCH and
+ * DELETE …/api-keys/{id}, PUT …/api-keys/legacy). A project has its two
+ * legacy keys and no others, so the API Keys page stays read-only.
+ */
+const NOT_SERVED = new Set(['api_gateway_keys_write']);
 
 /** Org-level writes rbac.ts keeps for administrator and owner (ADMIN_EXTRA). */
 const ORG_ADMIN_WRITES = new Set([

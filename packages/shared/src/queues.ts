@@ -32,6 +32,8 @@ export const QUEUES = {
   replication: 'supastack.replication',
   // platform webhooks — repeating tick that sends pending deliveries
   webhookDelivery: 'supastack.webhook-delivery',
+  // JWT signing keys — give a project's services its stored key set
+  signingKeysApply: 'supastack.signing-keys-apply',
 } as const;
 
 export type QueueKey = keyof typeof QUEUES;

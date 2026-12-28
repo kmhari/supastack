@@ -46,6 +46,7 @@ import { postgrestConfigRoutes } from './routes/management/postgrest-config.js';
 import { realtimeConfigRoutes } from './routes/management/realtime-config.js';
 import { profileRoutes } from './routes/management/profile.js';
 import { projectsRoutes } from './routes/management/projects.js';
+import { signingKeysRoutes } from './routes/management/signing-keys.js';
 import { secretsRoutes } from './routes/management/secrets.js';
 import { sslEnforcementRoutes } from './routes/management/ssl-enforcement.js';
 import { storageBucketsRoutes } from './routes/management/storage-buckets.js';
@@ -354,26 +355,6 @@ export async function buildApp(): Promise<FastifyInstance> {
     reply.send({ items: [] }),
   );
 
-  app.get<RefP>('/v1/projects/:ref/config/auth/signing-keys/legacy', async (req, reply) => {
-    const user = app.requireAuth(req);
-    const { getProjectByRef } = await import('./services/project-store.js');
-    const { decryptJson, loadMasterKey } = await import('@supastack/crypto');
-    const row = await getProjectByRef(user.id, req.params.ref);
-    if (!row) return reply.status(404).send({ error: 'Project not found' });
-    const secrets = decryptJson(row.encryptedSecrets, loadMasterKey()) as { jwtSecret: string };
-    // Upstream's `SigningKeyResponse`: ONE key object, not a list. `secret` is
-    // our addition and stays.
-    return reply.send({
-      id: row.ref,
-      algorithm: 'HS256',
-      status: 'in_use',
-      public_jwk: null,
-      created_at: row.createdAt.toISOString(),
-      updated_at: row.updatedAt.toISOString(),
-      secret: secrets.jwtSecret,
-    });
-  });
-
   // Upstream's `LegacyApiKeysResponse`: whether the legacy anon/service_role
   // keys are switched on. Ours always are; the keys themselves are served by
   // /v1/projects/:ref/api-keys.
@@ -385,29 +366,6 @@ export async function buildApp(): Promise<FastifyInstance> {
     return reply.send({ enabled: true });
   });
 
-  // JWT signing keys — return the jwtSecret as the active HS256 signing key
-  app.get<RefP>('/v1/projects/:ref/config/auth/signing-keys', async (req, reply) => {
-    const user = app.requireAuth(req);
-    const { getProjectByRef } = await import('./services/project-store.js');
-    const { decryptJson, loadMasterKey } = await import('@supastack/crypto');
-    const row = await getProjectByRef(user.id, req.params.ref);
-    if (!row) return reply.status(404).send({ error: 'Project not found' });
-    const secrets = decryptJson(row.encryptedSecrets, loadMasterKey()) as { jwtSecret: string };
-    return reply.send({
-      signing_keys: [{ algorithm: 'HS256', status: 'active', secret: secrets.jwtSecret }],
-      // upstream's name and entry shape; `signing_keys` above is the older one
-      keys: [
-        {
-          id: row.ref,
-          algorithm: 'HS256',
-          status: 'in_use',
-          public_jwk: null,
-          created_at: row.createdAt.toISOString(),
-          updated_at: row.updatedAt.toISOString(),
-        },
-      ],
-    });
-  });
   app.get<RefP>('/v1/projects/:ref/upgrade/status', async (_req, reply) =>
     reply.send({ status: 'ready', databaseUpgradeStatus: null }),
   );
@@ -497,6 +455,8 @@ export async function buildApp(): Promise<FastifyInstance> {
       await mgmt.register(billingAddonsRoutes);
       await mgmt.register(postgresConfigRoutes);
       await mgmt.register(sslEnforcementRoutes);
+      // JWT signing keys (Project Settings > JWT Keys):
+      await mgmt.register(signingKeysRoutes);
       // Feature 012 — CLI login-role (passwordless `supabase db push`):
       await mgmt.register(cliLoginRoleRoutes);
       // Feature 013 — db query + db dump (ad-hoc SQL + pg_dump streaming):

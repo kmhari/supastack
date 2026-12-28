@@ -90,6 +90,9 @@ export const ApiKeyName = z.enum(['anon', 'service_role']);
 export const ApiKeySchema = z.object({
   name: ApiKeyName,
   api_key: z.string(),
+  // upstream's `ApiKeyResponse`: a legacy key's id is its name
+  id: ApiKeyName,
+  type: z.literal('legacy'),
 });
 export type ApiKey = z.infer<typeof ApiKeySchema>;
 
