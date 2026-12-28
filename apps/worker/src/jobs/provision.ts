@@ -17,6 +17,7 @@ import { fetch } from 'undici';
 import { QUEUES } from '../queues.js';
 import { probeAuthWithStoredPassword } from '../services/pg-password-probe.js';
 import { applyProvisionDefaults } from '../services/pg-provision-defaults.js';
+import { ensureTelemetryStore } from '../services/telemetry-store.js';
 import { handleVaultEnable } from './vault-enable-job.js';
 
 const TEMPLATE_DIR = process.env.SUPABASE_TEMPLATE_DIR ?? '/app/infra/supabase-template';
@@ -94,6 +95,13 @@ export async function handleProvision(payload: { ref: string }): Promise<void> {
     const outDir = path.join(INSTANCES_DIR, ref);
     log.info({ outDir }, 'rendering compose stack');
 
+    // Logs and trace spans for Studio's Logs page. A store that is down must not
+    // block a new project: it then runs without the sinks, as before.
+    const telemetry = await ensureTelemetryStore(ref).catch((err: Error) => {
+      log.warn({ err: err.message }, 'telemetry store not ready; project gets no traces');
+      return null;
+    });
+
     // 3. Render + validate compose stack
     await writeInstanceStack({
       ref,
@@ -128,6 +136,7 @@ export async function handleProvision(payload: { ref: string }): Promise<void> {
       studioImage: STUDIO_IMAGE,
       templateDir: TEMPLATE_DIR,
       outDir,
+      telemetry: telemetry ?? undefined,
     });
 
     // 4. Compose up

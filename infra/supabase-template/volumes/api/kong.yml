@@ -2,6 +2,17 @@ _format_version: '2.1'
 _transform: true
 
 ###
+### supastack traces: one trace per request, spans to this project's vector
+###
+plugins:
+  - name: opentelemetry
+    config:
+      traces_endpoint: http://vector:4318/v1/traces
+      resource_attributes:
+        service.name: kong
+      http_response_header_for_traceid: x-trace-id
+
+###
 ### Consumers / Users
 ###
 consumers:

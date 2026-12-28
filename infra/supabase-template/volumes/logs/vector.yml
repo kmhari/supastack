@@ -3,12 +3,87 @@ api:
   address: 0.0.0.0:9001
 
 sources:
+  # supastack traces: Kong and GoTrue send OTLP spans here
+  otel:
+    type: opentelemetry
+    grpc:
+      address: 0.0.0.0:4317
+    http:
+      address: 0.0.0.0:4318
   docker_host:
     type: docker_logs
     exclude_containers:
       - supabase-vector
 
 transforms:
+  # supastack telemetry: trace spans and every parsed log line, shaped as rows for
+  # this project's database in the telemetry store. The two sinks that read these
+  # are appended at provision time (renderVectorConfig) when a store is configured.
+  telemetry_span_logs:
+    type: trace_to_log
+    inputs:
+      - otel.traces
+  telemetry_spans:
+    type: remap
+    inputs:
+      - telemetry_span_logs
+    source: |-
+      kinds = ["unspecified", "internal", "server", "client", "producer", "consumer"]
+      begin = timestamp(.start_time_unix_nano) ?? now()
+      finish = timestamp(.end_time_unix_nano) ?? begin
+      start_ns = to_unix_timestamp(begin, unit: "nanoseconds") ?? 0
+      end_ns = to_unix_timestamp(finish, unit: "nanoseconds") ?? start_ns
+      code = to_int(.status.code) ?? 0
+      status = "unset"
+      if code == 1 { status = "ok" }
+      if code == 2 { status = "error" }
+      kind = to_string(get(kinds, [to_int(.kind) ?? 0]) ?? "unspecified") ?? "unspecified"
+      attrs = map_values(flatten(object(.attributes) ?? {})) -> |v| { to_string(v) ?? encode_json(v) }
+      . = {
+        "trace_id": .trace_id,
+        "span_id": .span_id,
+        "parent_span_id": .parent_span_id,
+        "service_name": to_string(.resources."service.name") ?? "",
+        "span_name": .name,
+        "span_kind": kind,
+        "status_code": status,
+        "start_time": begin,
+        "duration_ns": end_ns - start_ns,
+        "span_attributes": attrs
+      }
+  telemetry_logs:
+    type: remap
+    inputs:
+      - kong_logs
+      - kong_err
+      - auth_logs
+      - rest_logs
+      - realtime_logs
+      - functions_logs
+      - storage_logs
+      - db_logs
+    source: |-
+      sources = { "kong": "edge_logs", "auth": "auth_logs", "rest": "postgrest_logs", "realtime": "realtime_logs", "functions": "function_logs", "storage": "storage_logs", "db": "postgres_logs" }
+      service = replace(to_string(.appname) ?? "", r'^.*-(?P<service>[a-z]+)-1$', "$$service")
+      source = get(sources, [service]) ?? null
+      if source == null { abort }
+      severity = "INFO"
+      if is_string(.metadata.parsed.error_severity) {
+        severity = string!(.metadata.parsed.error_severity)
+      } else if is_string(.metadata.level) {
+        severity = string!(.metadata.level)
+      } else if is_string(.severity) {
+        severity = string!(.severity)
+      }
+      attrs = map_values(flatten(object(.metadata) ?? {})) -> |v| { to_string(v) ?? encode_json(v) }
+      . = {
+        "id": uuid_v4(),
+        "timestamp": timestamp(.timestamp) ?? now(),
+        "source": source,
+        "event_message": to_string(.event_message) ?? "",
+        "severity_text": upcase(severity),
+        "log_attributes": attrs
+      }
   project_logs:
     type: remap
     inputs:
@@ -43,6 +118,12 @@ transforms:
     inputs:
       - router.kong
     source: |-
+      # supastack traces: the access log ends with the trace id (see KONG_NGINX_HTTP_LOG_FORMAT)
+      traced, trace_err = parse_regex(.event_message, r'^(?P<line>.*) "(?P<trace_id>[0-9a-f]{32}|-)"$')
+      if trace_err == null {
+        .event_message = traced.line
+        if traced.trace_id != "-" { .metadata.trace_id = traced.trace_id }
+      }
       req, err = parse_nginx_log(.event_message, "combined")
       if err == null {
           .timestamp = req.timestamp

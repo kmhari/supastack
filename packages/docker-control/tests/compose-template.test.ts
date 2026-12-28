@@ -289,6 +289,56 @@ describe('renderVectorConfig — supastack container-name routing', () => {
   });
 });
 
+describe('renderVectorConfig — telemetry sinks', () => {
+  const REF = 'abcdefghij0123456789';
+  const telemetry = {
+    endpoint: 'http://supastack-clickhouse:8123',
+    database: `p_${REF}`,
+    user: `p_${REF}_w`,
+    password: 'a'.repeat(64),
+  };
+  const template = () =>
+    readFile(
+      new URL('../../../infra/supabase-template/volumes/logs/vector.yml', import.meta.url),
+      'utf8',
+    );
+
+  test('happy: appends one ClickHouse sink per table, fed by the template transforms', async () => {
+    const o = renderVectorConfig(await template(), REF, telemetry);
+    for (const table of ['logs', 'spans']) {
+      expect(o).toContain(
+        `  telemetry_${table}_out:\n    type: clickhouse\n    inputs:\n      - telemetry_${table}\n` +
+          `    endpoint: http://supastack-clickhouse:8123\n    database: p_${REF}\n    table: ${table}\n`,
+      );
+      // the sink's input exists as a transform
+      expect(o).toMatch(new RegExp(`\\n  telemetry_${table}:\\n    type: remap`));
+    }
+    expect(o.match(/password: a{64}\n/g)).toHaveLength(2);
+    // appended inside the trailing sinks section, after the last upstream sink
+    expect(o.indexOf('telemetry_logs_out:')).toBeGreaterThan(o.indexOf('  logflare_kong:'));
+    expect(o.endsWith('\n')).toBe(true);
+  });
+
+  test('happy: without a store the file has no ClickHouse sink', async () => {
+    expect(renderVectorConfig(await template(), REF)).not.toContain('type: clickhouse');
+  });
+
+  test('sad: a value that could break out of its YAML line is refused', async () => {
+    const real = await template();
+    for (const bad of ['pw\n  evil: 1', 'pw # x', 'a b', '${HOME}', "it's"]) {
+      expect(() => renderVectorConfig(real, REF, { ...telemetry, password: bad })).toThrow(
+        /unsafe telemetry password/,
+      );
+    }
+  });
+
+  test('sad: a template without the telemetry transforms is refused, not half-wired', () => {
+    expect(() => renderVectorConfig(VANILLA_VECTOR, REF, telemetry)).toThrow(
+      /telemetry transforms or trailing sinks section missing/,
+    );
+  });
+});
+
 describe('setVectorLogVolume — log volume control on an instance vector.yml', () => {
   // the real template, rendered the way an instance has it on disk
   const instanceFile = async () =>

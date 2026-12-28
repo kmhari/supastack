@@ -54,6 +54,11 @@ export interface ComposeTemplateInputs {
   };
   /** Studio image to use */
   studioImage: string;
+  /**
+   * Writer login for this project's database in the telemetry store. When set,
+   * vector also sends logs and trace spans there (Studio's Logs page reads them).
+   */
+  telemetry?: VectorTelemetry;
   /** Path to the vendored supabase template directory */
   templateDir: string;
   /** Output directory where the per-instance compose stack will live */
@@ -246,7 +251,11 @@ export async function renderInstanceEnv(inputs: ComposeTemplateInputs): Promise<
  * Throws if any expected vanilla condition is missing, or if any vanilla
  * `supabase-*` appname condition survives — a silent miss would re-break logging.
  */
-export function renderVectorConfig(content: string, ref: string): string {
+export function renderVectorConfig(
+  content: string,
+  ref: string,
+  telemetry?: VectorTelemetry,
+): string {
   const p = `supastack-${ref}`;
   const routeSubs: [string, string][] = [
     [
@@ -283,7 +292,31 @@ export function renderVectorConfig(content: string, ref: string): string {
       'renderVectorConfig: a vanilla supabase-* appname condition survived substitution',
     );
   }
+  if (telemetry) {
+    // `sinks:` is the last section of the file, so the two sinks are appended to it.
+    // The template already carries their inputs (`telemetry_logs`, `telemetry_spans`).
+    if (!/\n {2}telemetry_logs:\n[\s\S]*\nsinks:\n/.test(out)) {
+      throw new Error('renderVectorConfig: telemetry transforms or trailing sinks section missing');
+    }
+    for (const [key, value] of Object.entries(telemetry)) {
+      if (!/^[\w.:/-]+$/.test(value))
+        throw new Error(`renderVectorConfig: unsafe telemetry ${key}`);
+    }
+    const sink = (table: string) =>
+      `  telemetry_${table}_out:\n    type: clickhouse\n    inputs:\n      - telemetry_${table}\n` +
+      `    endpoint: ${telemetry.endpoint}\n    database: ${telemetry.database}\n    table: ${table}\n` +
+      `    date_time_best_effort: true\n    auth:\n      strategy: basic\n` +
+      `      user: ${telemetry.user}\n      password: ${telemetry.password}\n`;
+    out = out.replace(/\n*$/, '\n') + sink('logs') + sink('spans');
+  }
   return out;
+}
+
+export interface VectorTelemetry {
+  endpoint: string;
+  database: string;
+  user: string;
+  password: string;
 }
 
 const ERRORS_ONLY_MARK = ' # supastack:errors-only';
@@ -369,7 +402,9 @@ export async function writeInstanceStack(inputs: ComposeTemplateInputs): Promise
   const vectorPath = path.join(inputs.outDir, 'volumes', 'logs', 'vector.yml');
   try {
     const vectorRaw = await fs.readFile(vectorPath, 'utf8');
-    await fs.writeFile(vectorPath, renderVectorConfig(vectorRaw, inputs.ref));
+    await fs.writeFile(vectorPath, renderVectorConfig(vectorRaw, inputs.ref, inputs.telemetry));
+    // holds the telemetry writer password
+    await fs.chmod(vectorPath, 0o600);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
   }
