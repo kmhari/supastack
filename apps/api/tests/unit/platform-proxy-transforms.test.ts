@@ -6,7 +6,9 @@ import {
   normalizeObjectListBody,
   rewriteAnalyticsPath,
   rewriteBucketUpdateMethod,
+  reshapeStorageActionResponse,
   rewriteStoragePath,
+  storageObjectAction,
   suppressAnalyticsErrorToEmpty,
 } from '../../src/routes/platform-proxy.js';
 
@@ -56,6 +58,124 @@ describe('rewriteStoragePath', () => {
     // buckets/b/objects/list/extra is not a list call — falls to object match
     const result = rewriteStoragePath('buckets/b/objects/list/extra');
     expect(result).toBe('object/b/list/extra');
+  });
+
+  it('rewrites the cursor list: buckets/:b/objects/list-v2 → object/list-v2/:b', () => {
+    expect(rewriteStoragePath('buckets/test/objects/list-v2')).toBe('object/list-v2/test');
+  });
+});
+
+// ─── storageObjectAction (sign / sign-multi / copy / move) ────────────────────
+
+describe('storageObjectAction', () => {
+  it('sign: object path moves from the body into the URL, encoded per segment', () => {
+    expect(
+      storageObjectAction('buckets/b/objects/sign', { path: 'dir/a b#.txt', expiresIn: 60 }),
+    ).toEqual({ path: 'object/sign/b/dir/a%20b%23.txt', body: { expiresIn: 60 } });
+  });
+
+  it('sign: forwards a transform, drops the download options from the request', () => {
+    const out = storageObjectAction('buckets/b/objects/sign', {
+      path: 'a.png',
+      expiresIn: 60,
+      options: { download: true, transform: { width: 10 } },
+    });
+    expect(out?.body).toEqual({ expiresIn: 60, transform: { width: 10 } });
+  });
+
+  it('sign-multi: Studio sends the list as `path`, storage-api reads `paths`', () => {
+    expect(
+      storageObjectAction('buckets/b/objects/sign-multi', { path: ['a', 'd/b'], expiresIn: 5 }),
+    ).toEqual({ path: 'object/sign/b', body: { expiresIn: 5, paths: ['a', 'd/b'] } });
+  });
+
+  it('copy and move: bucket moves from the URL into the body', () => {
+    for (const action of ['copy', 'move']) {
+      expect(storageObjectAction(`buckets/b/objects/${action}`, { from: 'a', to: 'c' })).toEqual({
+        path: `object/${action}`,
+        body: { bucketId: 'b', sourceKey: 'a', destinationKey: 'c' },
+      });
+    }
+  });
+
+  it('sad: anything else is not an action (uploads, lists, a file named like one in a folder)', () => {
+    for (const suffix of [
+      'buckets/b/objects',
+      'buckets/b/objects/list',
+      'buckets/b/objects/list-v2',
+      'buckets/b/objects/dir/sign',
+      'buckets/b/objects/move/x',
+      'buckets/b',
+    ])
+      expect(storageObjectAction(suffix, { path: 'a' }), suffix).toBeNull();
+  });
+
+  it('sad: a missing or non-object body never throws and never invents an object name', () => {
+    expect(storageObjectAction('buckets/b/objects/sign', null)).toEqual({
+      path: 'object/sign/b/',
+      body: { expiresIn: undefined },
+    });
+    expect(storageObjectAction('buckets/b/objects/move', ['x'])?.body).toEqual({
+      bucketId: 'b',
+      sourceKey: undefined,
+      destinationKey: undefined,
+    });
+  });
+});
+
+describe('reshapeStorageActionResponse', () => {
+  const base = 'https://ref.example.test/storage/v1';
+
+  it('sign: adds an absolute signedUrl and keeps what storage-api sent', () => {
+    expect(
+      reshapeStorageActionResponse('buckets/b/objects/sign', { path: 'a' }, base, {
+        signedURL: '/object/sign/b/a?token=t',
+      }),
+    ).toEqual({
+      signedURL: '/object/sign/b/a?token=t',
+      signedUrl: `${base}/object/sign/b/a?token=t`,
+    });
+  });
+
+  it('sign: a download request names the file on the URL', () => {
+    const out = reshapeStorageActionResponse(
+      'buckets/b/objects/sign',
+      { options: { download: true, downloadName: 'my file.txt' } },
+      base,
+      { signedURL: '/object/sign/b/a?token=t' },
+    ) as { signedUrl: string };
+    expect(out.signedUrl).toBe(`${base}/object/sign/b/a?token=t&download=my%20file.txt`);
+  });
+
+  it('sign-multi: each item gets its URL; a failed item is left as it came', () => {
+    expect(
+      reshapeStorageActionResponse('buckets/b/objects/sign-multi', {}, base, [
+        { path: 'a', error: null, signedURL: '/object/sign/b/a?token=t' },
+        { path: 'gone', error: 'Either the object does not exist', signedURL: null },
+      ]),
+    ).toEqual([
+      {
+        path: 'a',
+        error: null,
+        signedURL: '/object/sign/b/a?token=t',
+        signedUrl: `${base}/object/sign/b/a?token=t`,
+      },
+      { path: 'gone', error: 'Either the object does not exist', signedURL: null },
+    ]);
+  });
+
+  it('copy: adds path from Key; move is untouched', () => {
+    expect(
+      reshapeStorageActionResponse('buckets/b/objects/copy', {}, base, { Key: 'b/c', Id: '1' }),
+    ).toEqual({ Key: 'b/c', Id: '1', path: 'b/c' });
+    const moved = { message: 'Successfully moved' };
+    expect(reshapeStorageActionResponse('buckets/b/objects/move', {}, base, moved)).toBe(moved);
+  });
+
+  it('sad: an unexpected answer shape is passed through, not rewritten', () => {
+    for (const json of [null, 'text', { message: 'no url here' }, [1, null]])
+      expect(reshapeStorageActionResponse('buckets/b/objects/sign', {}, base, json)).toEqual(json);
+    expect(reshapeStorageActionResponse('buckets/b/objects/sign-multi', {}, base, {})).toEqual({});
   });
 });
 
