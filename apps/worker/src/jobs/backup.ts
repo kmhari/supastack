@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import type { Readable } from 'node:stream';
 import { eq, desc, and } from 'drizzle-orm';
-import { db, schema } from '@supastack/db';
+import { db, emitWebhookEvent, schema } from '@supastack/db';
 import { decryptJson, loadMasterKey } from '@supastack/crypto';
 import { logger } from '@supastack/shared';
 import {
@@ -54,6 +54,7 @@ export async function handleBackup(payload: {
     })
     .returning({ id: schema.backups.id });
   const backupId = created!.id;
+  await emitWebhookEvent(db(), 'v1.project.backup.started', { ref });
 
   try {
     log.info('starting pg_dump');

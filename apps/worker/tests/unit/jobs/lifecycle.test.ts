@@ -9,7 +9,12 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const dockerCalls: string[] = [];
 const statusUpdates: Array<Record<string, unknown>> = [];
-let storedInstance: { ref: string; status: string; supabaseVersion?: string } | null = null;
+let storedInstance: {
+  ref: string;
+  status: string;
+  orgId?: string;
+  supabaseVersion?: string;
+} | null = null;
 const releasedPorts: string[] = [];
 const fetchCalls: Array<{ url: string; method: string }> = [];
 let deletedRowRef: string | null = null;
@@ -39,7 +44,10 @@ vi.mock('@supastack/docker-control', () => ({
   }),
 }));
 
+// webhook events the code under test emitted: [type, target]
+const webhookEvents = vi.hoisted(() => [] as unknown[][]);
 vi.mock('@supastack/db', () => ({
+  emitWebhookEvent: (...args: unknown[]) => webhookEvents.push(args.slice(1)),
   db: () => ({
     select: () => ({
       from: () => ({
@@ -97,17 +105,19 @@ const ref = 'r0000000000000000001';
 describe('handleLifecycle', () => {
   beforeEach(() => {
     dockerCalls.length = 0;
+    webhookEvents.length = 0;
     statusUpdates.length = 0;
     releasedPorts.length = 0;
     fetchCalls.length = 0;
     deletedRowRef = null;
-    storedInstance = { ref, status: 'running' };
+    storedInstance = { ref, status: 'running', orgId: 'org-1' };
   });
 
   it('pause → composeStop + status=paused', async () => {
     await handleLifecycle('pause', { ref });
     expect(dockerCalls).toContain('composeStop');
     expect(statusUpdates.at(-1)?.status).toBe('paused');
+    expect(webhookEvents).toEqual([['v1.project.paused', { ref }]]);
   });
 
   it('resume → composeStart + waitHealthy + status=running', async () => {
@@ -129,6 +139,8 @@ describe('handleLifecycle', () => {
     expect(dockerCalls).toContain('composeDown');
     expect(releasedPorts).toContain(ref);
     expect(deletedRowRef).toBe(ref);
+    // the row is gone, so the organization has to be passed along
+    expect(webhookEvents).toEqual([['v1.project.removed', { orgId: 'org-1', ref }]]);
   });
 
   it('upgrade → pull + up + supabaseVersion stored', async () => {

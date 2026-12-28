@@ -10,7 +10,7 @@ import type { FastifyInstance, FastifyPluginAsync, FastifyRequest } from 'fastif
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { Queue } from 'bullmq';
 import { Redis } from 'ioredis';
-import { db, schema } from '@supastack/db';
+import { db, emitWebhookEvent, schema } from '@supastack/db';
 import { decryptJson, encryptJson, loadMasterKey, signSupabaseJwt } from '@supastack/crypto';
 import {
   ROLE_IDS,
@@ -2588,6 +2588,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
           .set({ consumedAt: new Date() })
           .where(eq(schema.organizationInvitations.id, inv.id));
       });
+      await emitWebhookEvent(db(), 'v1.organization.member.added', { orgId: inv.organizationId });
       return reply.send({});
     },
   );
@@ -2646,6 +2647,9 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
           }
         }
         succeeded.push(email);
+        await emitWebhookEvent(db(), 'v1.organization.member.invitation.created', {
+          orgId: req.params.slug,
+        });
       } catch (e) {
         failed.push({ email, error: (e as Error).message });
       }
@@ -2666,6 +2670,9 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
             eq(schema.organizationInvitations.organizationId, req.params.slug),
           ),
         );
+      await emitWebhookEvent(db(), 'v1.organization.member.invitation.canceled', {
+        orgId: req.params.slug,
+      });
       return reply.status(204).send();
     },
   );
@@ -2692,6 +2699,9 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
             eq(schema.organizationMembers.userId, req.params.gotrue_id),
           ),
         );
+      await emitWebhookEvent(db(), 'v1.organization.member.role.updated', {
+        orgId: req.params.slug,
+      });
       return reply.send({});
     },
   );
@@ -2714,6 +2724,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
             eq(schema.organizationMembers.userId, req.params.gotrue_id),
           ),
         );
+      await emitWebhookEvent(db(), 'v1.organization.member.removed', { orgId: req.params.slug });
       // Feature 122 — revoke the credentials that reached this org. Runs after
       // the membership delete so the zero-org PAT check sees post-removal state.
       // Best-effort: a revocation failure must not leave the member un-removed.

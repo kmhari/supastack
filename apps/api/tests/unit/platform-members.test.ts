@@ -10,7 +10,10 @@ vi.mock('drizzle-orm', () => ({
 
 let queryRows: unknown[] = [];
 const deletedInvites: string[] = [];
+// webhook events the code under test emitted: [type, target]
+const webhookEvents = vi.hoisted(() => [] as unknown[][]);
 vi.mock('@supastack/db', () => ({
+  emitWebhookEvent: (...args: unknown[]) => webhookEvents.push(args.slice(1)),
   db: () => ({
     select: () => ({
       from: () => ({
@@ -217,6 +220,7 @@ describe('Org roles + members + invitations (feature 084 US4)', () => {
       url: `/platform/organizations/${SLUG}/members/m1`,
     });
     expect(res.statusCode).toBe(204);
+    expect(webhookEvents.at(-1)).toEqual(['v1.organization.member.removed', { orgId: SLUG }]);
     await app.close();
   });
 });

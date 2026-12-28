@@ -110,6 +110,9 @@ export const ACTIONS = [
   'log_config.read',
   'log_config.write',
   'advisors.run',
+  // platform webhooks: read shows custom header values and receiver responses
+  'webhook.read',
+  'webhook.write',
 ] as const;
 export type Action = (typeof ACTIONS)[number];
 
@@ -169,6 +172,7 @@ const DEVELOPER_EXTRA: Action[] = [
   // a pipeline copies table data out of the project, same tier as database.write
   'replication.write',
   'log_config.write',
+  'webhook.read',
 ];
 
 const ADMIN_EXTRA: Action[] = [
@@ -176,6 +180,7 @@ const ADMIN_EXTRA: Action[] = [
   'member.update-role',
   'member.remove',
   'org.update',
+  'webhook.write',
   'org.backup-store.update',
   // feature 115 — granting an MCP client a broad-scope token is owner/admin-only.
   'oauth.consent.approve',

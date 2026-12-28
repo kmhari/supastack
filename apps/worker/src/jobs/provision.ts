@@ -1,5 +1,5 @@
 import { decryptJson, loadMasterKey } from '@supastack/crypto';
-import { db, schema } from '@supastack/db';
+import { db, emitWebhookEvent, schema } from '@supastack/db';
 import {
   composeAllHealthy,
   composeUp,
@@ -209,6 +209,7 @@ export async function handleProvision(payload: { ref: string }): Promise<void> {
       .update(schema.supabaseInstances)
       .set({ status: 'running', provisionError: null, updatedAt: new Date() })
       .where(eq(schema.supabaseInstances.ref, ref));
+    await emitWebhookEvent(db(), 'v1.project.created', { ref });
     log.info('instance running');
 
     // 7b. Register this project as a tenant in the top-level supavisor (feature

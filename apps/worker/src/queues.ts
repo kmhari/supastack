@@ -15,6 +15,7 @@ import { handleCleanupOauthRefresh } from './jobs/cleanup-oauth-refresh.js';
 import { handleRestore, handleRestoreGc } from './jobs/restore.js';
 import { handleObserver } from './jobs/observer.js';
 import { handleReplication } from './jobs/replication.js';
+import { handleWebhookDeliveryTick } from './jobs/webhook-delivery.js';
 
 const REDIS_URL = process.env.REDIS_URL!;
 
@@ -48,6 +49,7 @@ export interface Queues {
   restore: Queue;
   restoreGc: Queue;
   observer: Queue;
+  webhookDelivery: Queue;
 }
 
 export function connectQueues(): Queues {
@@ -66,6 +68,7 @@ export function connectQueues(): Queues {
     restore: new Queue(QUEUES.restore, queueOpts()),
     restoreGc: new Queue(QUEUES.restoreGc, queueOpts()),
     observer: new Queue(QUEUES.observer, queueOpts()),
+    webhookDelivery: new Queue(QUEUES.webhookDelivery, queueOpts()),
   };
 }
 
@@ -137,6 +140,7 @@ export function startWorkers(): WorkersHandle {
       async (job) => handleReplication(job.data as ReplicationJobData),
       workerOpts(),
     ),
+    new Worker(QUEUES.webhookDelivery, async () => handleWebhookDeliveryTick(), workerOpts()),
   ];
   for (const w of workers) {
     w.on('failed', (job, err) => {
