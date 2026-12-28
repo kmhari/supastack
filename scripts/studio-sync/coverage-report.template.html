@@ -1,0 +1,583 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Studio API coverage</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --page: #f9f9f9;
+        --surface: #ffffff;
+        --ink: #191919;
+        --ink-2: #666666;
+        --line: #e7e7e7;
+        --border: rgba(11, 11, 11, 0.1);
+        --wash: rgba(11, 11, 11, 0.05);
+        --own: #0aac23;
+        --proxy: #257de0;
+        --triaged: #a8a8a8;
+        --c501: #f18a59;
+        --none: #dc3c3d;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root:not([data-theme='light']) {
+          color-scheme: dark;
+          --page: #0b0b0b;
+          --surface: #191919;
+          --ink: #efefef;
+          --ink-2: #9c9c9c;
+          --line: #303030;
+          --border: rgba(255, 255, 255, 0.1);
+          --wash: rgba(255, 255, 255, 0.07);
+          --proxy: #338ced;
+          --triaged: #6b6b6b;
+        }
+      }
+      :root[data-theme='dark'] {
+        color-scheme: dark;
+        --page: #0b0b0b;
+        --surface: #191919;
+        --ink: #efefef;
+        --ink-2: #9c9c9c;
+        --line: #303030;
+        --border: rgba(255, 255, 255, 0.1);
+        --wash: rgba(255, 255, 255, 0.07);
+        --proxy: #338ced;
+        --triaged: #6b6b6b;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--page);
+        color: var(--ink);
+        font:
+          14px/1.5 system-ui,
+          -apple-system,
+          'Segoe UI',
+          sans-serif;
+      }
+      main {
+        max-width: 1280px;
+        margin: 0 auto;
+        padding: 32px 24px 64px;
+        display: grid;
+        gap: 24px;
+      }
+      /* a grid item grows to its widest table unless told it may shrink */
+      main > * {
+        min-width: 0;
+      }
+      h1 {
+        margin: 0;
+        font-size: 22px;
+        font-weight: 650;
+        text-wrap: balance;
+      }
+      h2 {
+        margin: 0 0 12px;
+        font-size: 15px;
+        font-weight: 650;
+      }
+      .meta,
+      .hint {
+        margin: 4px 0 0;
+        color: var(--ink-2);
+      }
+      code,
+      .path {
+        font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+        font-size: 12.5px;
+      }
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 20px;
+      }
+      .scroll {
+        overflow-x: auto;
+      }
+
+      .hero {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px 20px;
+      }
+      .hero b {
+        font-size: 48px;
+        font-weight: 650;
+        line-height: 1;
+      }
+      .hero p {
+        margin: 0;
+        max-width: 46ch;
+      }
+
+      table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+      th,
+      td {
+        padding: 8px 12px 8px 0;
+        text-align: left;
+        vertical-align: top;
+        border-bottom: 1px solid var(--line);
+      }
+      th {
+        color: var(--ink-2);
+        font-weight: 500;
+        white-space: nowrap;
+      }
+      tbody tr:last-child td {
+        border-bottom: 0;
+      }
+      .num {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+      }
+      .dot {
+        display: inline-block;
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        margin-right: 6px;
+        background: var(--c);
+      }
+      .answer {
+        white-space: nowrap;
+      }
+
+      /* Thin segmented bar: the figures sit in the columns beside it. */
+      .bar {
+        display: flex;
+        gap: 2px;
+        width: 100%;
+        min-width: 180px;
+        height: 8px;
+        margin-top: 7px;
+      }
+      .bar i {
+        background: var(--c);
+        min-width: 2px;
+      }
+      .bar i:first-child {
+        border-radius: 4px 0 0 4px;
+      }
+      .bar i:last-child {
+        border-radius: 0 4px 4px 0;
+      }
+      .bar i:only-child {
+        border-radius: 4px;
+      }
+
+      .filters {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px 20px;
+        margin-bottom: 12px;
+      }
+      .group {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+      }
+      .group > span {
+        color: var(--ink-2);
+      }
+      button,
+      input,
+      select {
+        font: inherit;
+        color: inherit;
+      }
+      button {
+        padding: 4px 10px;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        background: var(--surface);
+        cursor: pointer;
+      }
+      button:hover {
+        background: var(--wash);
+      }
+      button[aria-pressed='true'] {
+        background: var(--ink);
+        color: var(--surface);
+        border-color: var(--ink);
+      }
+      select {
+        padding: 5px 8px;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        background: var(--surface);
+      }
+      input[type='search'] {
+        width: 240px;
+        padding: 5px 10px;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        background: var(--surface);
+      }
+      :focus-visible {
+        outline: 2px solid var(--proxy);
+        outline-offset: 2px;
+      }
+
+      #ops .path {
+        overflow-wrap: break-word;
+        max-width: 60ch;
+      }
+      #ops .note {
+        color: var(--ink-2);
+        min-width: 220px;
+        max-width: 46ch;
+      }
+      .method {
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      ul {
+        margin: 0;
+        padding-left: 18px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Studio API coverage</h1>
+        <p class="meta" id="meta"></p>
+      </header>
+
+      <section class="card hero" aria-label="Headline">
+        <b id="hero-count"></b>
+        <p>
+          operations that Studio calls and nothing here answers, with no triage note. A screen that
+          reaches one of these breaks.
+        </p>
+        <button type="button" id="hero-show">Show them</button>
+      </section>
+
+      <section class="card">
+        <h2>What answers each operation</h2>
+        <div class="scroll">
+          <table id="summary">
+            <thead></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <p class="hint">
+          Our handler: a route of ours for that method and path. Proxied: a wildcard forwards it and
+          the service behind decides. Triaged: not answered on purpose, with a recorded reason. 501:
+          only the <code>/v1/*</code> catch-all. 404: no route.
+        </p>
+      </section>
+
+      <section class="card">
+        <h2>By module</h2>
+        <div class="scroll">
+          <table id="modules">
+            <thead></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <p class="hint">
+          A module is the first fixed path segment after the project or organization, with small
+          ones folded together. Select a module to list its operations.
+        </p>
+      </section>
+
+      <section class="card">
+        <h2>Every operation</h2>
+        <div class="filters">
+          <div class="group" id="f-scope"><span>Show</span></div>
+          <div class="group" id="f-surface"><span>Surface</span></div>
+          <div class="group" id="f-answer"><span>Answer</span></div>
+          <label class="group"
+            ><span>Module</span>
+            <select id="f-module"></select>
+          </label>
+          <label class="group"
+            ><span>Search</span>
+            <input type="search" id="f-q" placeholder="path, module, file or note" />
+          </label>
+        </div>
+        <p class="hint" id="count" aria-live="polite"></p>
+        <div class="scroll">
+          <table id="ops">
+            <thead>
+              <tr>
+                <th>Method</th>
+                <th>Path</th>
+                <th>Module</th>
+                <th>Answer</th>
+                <th>Studio call site</th>
+                <th>Upstream spec</th>
+                <th>Note</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card" id="also" hidden>
+        <h2>Also check</h2>
+        <div id="also-body"></div>
+      </section>
+    </main>
+
+    <script type="application/json" id="data">
+      __DATA__
+    </script>
+    <script>
+      const D = JSON.parse(document.getElementById('data').textContent);
+      const ANSWERS = [
+        ['own', 'Our handler', '--own'],
+        ['proxy', 'Proxied', '--proxy'],
+        ['triaged', 'Triaged', '--triaged'],
+        ['501', '501 catch-all', '--c501'],
+        ['none', 'No route (404)', '--none'],
+      ];
+      const LABEL = Object.fromEntries(ANSWERS.map(([k, label]) => [k, label]));
+      const COLOR = Object.fromEntries(ANSWERS.map(([k, , c]) => [k, 'var(' + c + ')']));
+      const OPEN = new Set(['501', 'none']);
+      const SURFACES = ['/platform', '/v1', '/v2'];
+      const surfaceOf = (r) => SURFACES.find((s) => r.path.startsWith(s + '/')) ?? 'other';
+
+      const el = (tag, props = {}, ...kids) => {
+        const n = Object.assign(document.createElement(tag), props);
+        n.append(...kids);
+        return n;
+      };
+      const dot = (answer) => {
+        const d = el('span', { className: 'dot' });
+        d.style.setProperty('--c', COLOR[answer]);
+        return d;
+      };
+
+      // Worst first: what Studio calls and nothing answers, then by answer, then path.
+      const rank = (r) => (r.studio && OPEN.has(r.answer) ? 0 : 1);
+      const order = ANSWERS.map(([k]) => k).reverse();
+      const rows = D.rows.sort(
+        (a, b) =>
+          rank(a) - rank(b) ||
+          order.indexOf(a.answer) - order.indexOf(b.answer) ||
+          a.path.localeCompare(b.path) ||
+          a.method.localeCompare(b.method),
+      );
+
+      document.getElementById('meta').textContent =
+        'Upstream ' +
+        D.meta.head +
+        ' (base ' +
+        D.meta.base +
+        ') against ' +
+        D.meta.routes +
+        ' registered routes. Generated ' +
+        D.meta.generated +
+        '.';
+      document.getElementById('hero-count').textContent = rows.filter((r) => rank(r) === 0).length;
+
+      // ---- summaries: one row per whole, a thin segmented bar beside its figures
+      const stuck = (set) => set.filter((r) => rank(r) === 0).length;
+      function splitTable(id, firstLabel, wholes) {
+        const head = el(
+          'tr',
+          {},
+          el('th', { textContent: firstLabel }),
+          el('th', { className: 'num', textContent: 'Operations' }),
+          el('th', { textContent: 'Split' }),
+        );
+        for (const [k, label] of ANSWERS)
+          head.append(el('th', { className: 'num' }, dot(k), label));
+        head.append(el('th', { className: 'num', textContent: 'Studio calls unanswered' }));
+        document.querySelector(id + ' thead').append(head);
+        for (const [name, set, cell] of wholes) {
+          const counts = ANSWERS.map(([k]) => set.filter((r) => r.answer === k).length);
+          const share = (n) => (set.length ? Math.round((100 * n) / set.length) : 0) + '%';
+          const parts = ANSWERS.map(
+            ([, label], i) => label + ' ' + counts[i] + ' (' + share(counts[i]) + ')',
+          );
+          const bar = el('div', { className: 'bar', tabIndex: 0 });
+          bar.setAttribute('role', 'img');
+          bar.setAttribute('aria-label', name + ': ' + parts.join(', '));
+          ANSWERS.forEach(([k], i) => {
+            if (!counts[i]) return;
+            const seg = el('i', { title: parts[i] });
+            seg.style.cssText = 'flex:' + counts[i] + ' 0 0; --c:' + COLOR[k];
+            bar.append(seg);
+          });
+          const tr = el(
+            'tr',
+            {},
+            el('td', {}, cell ?? name),
+            el('td', { className: 'num', textContent: set.length }),
+            el('td', {}, bar),
+          );
+          for (const n of counts) tr.append(el('td', { className: 'num', textContent: n }));
+          tr.append(el('td', { className: 'num', textContent: stuck(set) }));
+          document.querySelector(id + ' tbody').append(tr);
+        }
+      }
+      splitTable('#summary', 'Scope', [
+        ...SURFACES.map((s) => [
+          'Upstream ' + s,
+          rows.filter((r) => r.upstream && surfaceOf(r) === s),
+        ]),
+        ['Calls Studio makes', rows.filter((r) => r.studio)],
+      ]);
+
+      // Modules, worst first: most Studio calls left unanswered, then size.
+      const byModule = new Map();
+      for (const r of rows) byModule.set(r.module, [...(byModule.get(r.module) ?? []), r]);
+      const modules = [...byModule].sort(
+        (x, y) =>
+          stuck(y[1]) - stuck(x[1]) || y[1].length - x[1].length || x[0].localeCompare(y[0]),
+      );
+      splitTable(
+        '#modules',
+        'Module',
+        modules.map(([name, set]) => {
+          const pick = el('button', { type: 'button', textContent: name });
+          pick.onclick = () => showModule(name);
+          return [name, set, pick];
+        }),
+      );
+
+      // ---- filters
+      const state = { scope: 'all', surface: new Set(), answer: new Set(), module: '', q: '' };
+      const SCOPES = [
+        ['all', 'Everything'],
+        ['studio', 'Studio calls it'],
+        ['upstream', 'In upstream spec'],
+      ];
+      const sync = [];
+      const chip = (host, label, isOn, toggle) => {
+        const b = el('button', { type: 'button', textContent: label });
+        b.onclick = () => (toggle(), render());
+        sync.push(() => b.setAttribute('aria-pressed', isOn()));
+        document.getElementById(host).append(b);
+      };
+      const moduleSelect = document.getElementById('f-module');
+      moduleSelect.append(
+        el('option', { value: '', textContent: 'All modules' }),
+        ...[...byModule.keys()]
+          .sort()
+          .map((name) => el('option', { value: name, textContent: name })),
+      );
+      moduleSelect.onchange = () => ((state.module = moduleSelect.value), render());
+      function showModule(name) {
+        Object.assign(state, {
+          scope: 'all',
+          surface: new Set(),
+          answer: new Set(),
+          module: name,
+          q: '',
+        });
+        document.getElementById('f-q').value = '';
+        render();
+        document.getElementById('ops').scrollIntoView({ block: 'start' });
+      }
+      const flip = (set, k) => (set.has(k) ? set.delete(k) : set.add(k));
+      for (const [k, label] of SCOPES)
+        chip(
+          'f-scope',
+          label,
+          () => state.scope === k,
+          () => (state.scope = k),
+        );
+      for (const s of SURFACES)
+        chip(
+          'f-surface',
+          s,
+          () => state.surface.has(s),
+          () => flip(state.surface, s),
+        );
+      for (const [k, label] of ANSWERS)
+        chip(
+          'f-answer',
+          label,
+          () => state.answer.has(k),
+          () => flip(state.answer, k),
+        );
+      document.getElementById('f-q').oninput = (e) => (
+        (state.q = e.target.value.toLowerCase()),
+        render()
+      );
+      document.getElementById('hero-show').onclick = () => {
+        Object.assign(state, {
+          scope: 'studio',
+          surface: new Set(),
+          answer: new Set(OPEN),
+          module: '',
+          q: '',
+        });
+        document.getElementById('f-q').value = '';
+        render();
+        document.getElementById('ops').scrollIntoView({ block: 'start' });
+      };
+
+      // ---- table
+      const tbody = document.querySelector('#ops tbody');
+      function render() {
+        sync.forEach((f) => f());
+        moduleSelect.value = state.module;
+        const shown = rows.filter(
+          (r) =>
+            (state.scope === 'all' || (state.scope === 'studio' ? r.studio : r.upstream)) &&
+            (!state.surface.size || state.surface.has(surfaceOf(r))) &&
+            (!state.answer.size || state.answer.has(r.answer)) &&
+            (!state.module || r.module === state.module) &&
+            (!state.q ||
+              (r.method + ' ' + r.path + ' ' + r.module + ' ' + r.studio + ' ' + r.note)
+                .toLowerCase()
+                .includes(state.q)),
+        );
+        document.getElementById('count').textContent =
+          shown.length + ' of ' + rows.length + ' operations';
+        tbody.replaceChildren(
+          ...shown.map((r) =>
+            el(
+              'tr',
+              {},
+              el('td', { className: 'method', textContent: r.method }),
+              el('td', { className: 'path', textContent: r.path }),
+              el('td', { textContent: r.module }),
+              el('td', { className: 'answer' }, dot(r.answer), LABEL[r.answer]),
+              el('td', { className: 'path', textContent: r.studio || '—' }),
+              el('td', { textContent: r.upstream ? 'Yes' : 'No' }),
+              el('td', { className: 'note', textContent: r.note }),
+            ),
+          ),
+        );
+      }
+      render();
+
+      // ---- the rest: shown only when there is something to say
+      const also = [
+        ['Drift since base', D.drift],
+        ['Triage list problems', D.triageProblems],
+        ['Call sites the scan cannot read (a variable path or a raw API_URL fetch)', D.opaque],
+      ].filter(([, items]) => items.length);
+      if (also.length) {
+        document.getElementById('also').hidden = false;
+        for (const [title, items] of also)
+          document
+            .getElementById('also-body')
+            .append(
+              el('p', { className: 'hint', textContent: title }),
+              el('ul', {}, ...items.map((t) => el('li', { className: 'path', textContent: t }))),
+            );
+      }
+    </script>
+  </body>
+</html>

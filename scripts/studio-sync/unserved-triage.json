@@ -1,0 +1,156 @@
+[
+  {
+    "reason": "AWS PrivateLink association management and cross-org project transfers. Both describe Cloud infrastructure that does not exist on a single self-hosted VM.",
+    "paths": [
+      "/v2/projects/{}/private-link/associations",
+      "/v2/projects/{}/private-link/associations/aws-account/{}",
+      "/v2/projects/{}/private-link/associations/aws-account/{}/database/{}",
+      "/v2/projects/{}/transfers",
+      "/v2/projects/{}/transfers/previews",
+      "/platform/warehouse/{}/setup"
+    ]
+  },
+  {
+    "reason": "v2 twins of org surface we already serve on /platform. Do NOT close these by proxying the v1 or /platform handler: v2 is a different envelope (JSON:API {data,links} with cursor pagination) and for members it replaces role_name: string with roles[] carrying scope organization|project. Studio calls our /platform handlers, never these.",
+    "paths": [
+      "/v2/organizations/{}/integrations/github/connections",
+      "/v2/organizations/{}/members",
+      "/v2/organizations/{}/members/{}/roles",
+      "/v2/organizations/{}/members/invitations",
+      "/v2/organizations/{}/projects",
+      "/v2/organizations/{}/roles",
+      "/v2/projects/{}/analytics/log-drains",
+      "/v2/projects/{}/analytics/log-drains/{}"
+    ]
+  },
+  {
+    "reason": "Compute (called Edge Workers until 2026-12). Studio DOES call the first two, but the layout returns null before the query mounts. The query`s own `enabled` does NOT check the flag — only the layout stops it.",
+    "gate": "useFlag(`compute`) in components/layouts/ComputeLayout/ComputeLayout.tsx:57. The flag is off in OFF_FLAGS (apps/api/src/routes/studio-flags.ts); turning it on there makes these calls live.",
+    "paths": [
+      "/v2/projects/{}/compute",
+      "/v2/projects/{}/compute/{}",
+      "/v2/projects/{}/compute/{}/deploy",
+      "/v2/projects/{}/compute/{}/uploads"
+    ]
+  },
+  {
+    "reason": "GitHub config drift. Studio calls this, but only for a project that has a GitHub connection. Sturdier than a feature flag: the gate is driven by our own api returning no connections, not by upstream config.",
+    "gate": "hasConnection in hooks/misc/useGitHubConfigDrift.ts; our GET /platform/integrations/github/connections returns { connections: [] } (apps/api/src/routes/platform-misc.ts).",
+    "paths": ["/v2/projects/{}/config"]
+  },
+  {
+    "reason": "Feeds Studio`s own /api/scoped-access-token-permissions route, which is allowlisted for hosted mode (lib/hosted-api-allowlist.ts) and so IS live here. NOT a regression from any one sync: that route already fetched /api/v1-json and /api/v2-json, which we also do not serve, so the Scoped Access Tokens screen was already dead. Upstream asserts the route THROWS when this endpoint is unavailable, so there is no partial degradation to rely on. Closing the screen means serving all three, not just this one.",
+    "gate": "none — this one is genuinely broken, not gated.",
+    "paths": ["/platform/mcp-tools-permissions"]
+  },
+  {
+    "reason": "Scoped OAuth app approvals and grants. Studio calls the first six, each behind a rollout flag; with the flag off the older AuthorizedApps screens render.",
+    "gate": "useFlag(`enableScopedOAuthManage`) in components/interfaces/Organization/OAuthApps/OAuthApps.tsx:14 and routes/_app/account/apps.tsx:24; useFlag(`enableScopedOAuthConsent`) in routes/authorize.tsx:22 for preflight. The flag is off in OFF_FLAGS (apps/api/src/routes/studio-flags.ts); turning it on there makes these calls live.",
+    "paths": [
+      "/platform/organizations/{}/oauth/approvals",
+      "/platform/organizations/{}/oauth/approvals/{}",
+      "/platform/organizations/{}/oauth/approvals/{}/grants",
+      "/platform/organizations/{}/oauth/authorizations/{}/preflight",
+      "/platform/profile/oauth/grants",
+      "/platform/profile/oauth/grants/{}",
+      "/platform/organizations/{}/oauth/authorizations/{}/projects/{}/database-access"
+    ]
+  },
+  {
+    "reason": "The collation-upgrade notice. Studio calls this only once a ConfigCat flag resolves. Watch it: the toast hook is mounted in ProjectLayout, so if the flag ever resolves it fires on every project page.",
+    "gate": "flag `collationUpgradeUxOrgs` (components/interfaces/Database/Collation/Collation.constants.ts:9). The flag is off in OFF_FLAGS (apps/api/src/routes/studio-flags.ts); turning it on there makes these calls live.",
+    "paths": ["/platform/database/{}/db-integrity/operations/{}"]
+  },
+  {
+    "reason": "Analytics warehouse reads Studio calls. Cloud product, no self-hosted backend.",
+    "gate": "flag list `warehouse` in hooks/misc/useIsWarehouseEnabled.ts:12; our api serves it as `none`, Studio`s empty-list value (STUDIO_FLAGS in apps/api/src/routes/studio-flags.ts).",
+    "paths": ["/platform/warehouse/{}", "/platform/warehouse/{}/metrics"]
+  },
+  {
+    "reason": "The rest of the analytics warehouse surface: same product, no call site.",
+    "paths": [
+      "/platform/warehouse/{}/resync",
+      "/v2/projects/{}/warehouse",
+      "/v2/projects/{}/warehouse/capacity",
+      "/v2/projects/{}/warehouse/connection",
+      "/v2/projects/{}/warehouse/enable",
+      "/v2/projects/{}/warehouse/ingestion-stats",
+      "/v2/projects/{}/warehouse/query-stats",
+      "/v2/projects/{}/warehouse/replication/add",
+      "/v2/projects/{}/warehouse/replication/remove",
+      "/v2/projects/{}/warehouse/replication/restart",
+      "/v2/projects/{}/warehouse/replication/resync",
+      "/v2/projects/{}/warehouse/setups",
+      "/v2/projects/{}/warehouse/setups/current",
+      "/v2/projects/{}/warehouse/status",
+      "/v2/projects/{}/warehouse/storage-stats",
+      "/v2/projects/{}/warehouse/tables",
+      "/v2/projects/{}/warehouse/tables/{}",
+      "/v2/projects/{}/warehouse/tables/{}/layout",
+      "/v2/projects/{}/warehouse/teardowns/current"
+    ]
+  },
+  {
+    "reason": "Stripe Atlas partner onboarding. Studio calls both, but only on /stripe-atlas-application with a token from Stripe.",
+    "gate": "token check in data/stripe-atlas/stripe-atlas-application-query.ts:43.",
+    "paths": ["/platform/stripe/atlas/application", "/platform/stripe/atlas/application/complete"]
+  },
+  {
+    "reason": "Cloud commercial and compliance surface: HIPAA agreements, billing, usage meters, maintenance windows, provisioning limits, support CSAT. No call site, and nothing on a self-hosted VM to back them.",
+    "paths": [
+      "/platform/hipaa/agreements/{}/accept",
+      "/platform/hipaa/agreements/{}/preview",
+      "/platform/organizations/{}/hipaa",
+      "/platform/organizations/{}/hipaa/agreements/accept",
+      "/platform/organizations/{}/hipaa/agreements/delegate",
+      "/platform/organizations/{}/hipaa/agreements/{}",
+      "/platform/organizations/{}/hipaa/agreements/{}/cancel",
+      "/platform/organizations/{}/hipaa/agreements/{}/resend",
+      "/platform/organizations/{}/hipaa/disable",
+      "/platform/organizations/{}/hipaa/projects",
+      "/platform/organizations/{}/billing/credits/burndown",
+      "/platform/organizations/{}/provisioning-limits/requests",
+      "/platform/support/csat",
+      "/v2/organizations/{}/billing/invoices",
+      "/v2/organizations/{}/billing/subscription",
+      "/v2/organizations/{}/maintenance/windows",
+      "/v2/organizations/{}/usage/meters/{}",
+      "/v2/organizations/{}/usage/meters/{}/top-projects",
+      "/v2/public/usage-meter-catalog"
+    ]
+  },
+  {
+    "reason": "New upstream surface with no Studio call site yet: storage JWKS and bucket lifecycle, read-replica promotion, Vercel JIT access, and v2 environments, notebooks, functions, branches, backup downloads, database clone and the single-member read. Re-triage when studio-demand-diff shows a caller — the storage ones are the likeliest to matter self-hosted.",
+    "paths": [
+      "/platform/storage/{}/buckets/{}/lifecycle",
+      "/platform/storage/{}/jwks",
+      "/platform/storage/{}/jwks/url-signing/standby",
+      "/platform/storage/{}/jwks/url-signing/standby/{}/swap",
+      "/platform/storage/{}/jwks/{}",
+      "/platform/projects/{}/read-replicas/promote",
+      "/platform/integrations/vercel/connections/{}/enable-jit-access",
+      "/v2/organizations/{}/members/{}",
+      "/v2/projects/{}/backups/download",
+      "/v2/projects/{}/backups/downloadable-backups",
+      "/v2/projects/{}/branches",
+      "/v2/projects/{}/database/clone/cloneable-backups",
+      "/v2/projects/{}/database/clone/status",
+      "/v2/projects/{}/environments/{}/deploy",
+      "/v2/projects/{}/environments/{}/secrets",
+      "/v2/projects/{}/environments/{}/secrets/{}",
+      "/v2/projects/{}/environments/{}/variables",
+      "/v2/projects/{}/environments/{}/variables/{}",
+      "/v2/projects/{}/functions",
+      "/v2/projects/{}/notebooks",
+      "/v2/projects/{}/notebooks/{}"
+    ]
+  },
+  {
+    "reason": "New /v1 operations no client we ship against calls (supabase CLI 3.0.0 has none of them): the Prometheus scrape that replaces endpoints/metrics (also 501 here), review of a pending network-restriction change (our GET never returns pending_config), and the Vercel OIDC token exchange. They answer 501.",
+    "paths": [
+      "/v1/projects/{}/analytics/metrics",
+      "/v1/projects/{}/network-restrictions/review",
+      "/v1/projects/{}/oauth/token"
+    ]
+  }
+]
