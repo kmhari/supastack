@@ -1,6 +1,11 @@
 import { Queue, Worker, type QueueOptions, type WorkerOptions } from 'bullmq';
 import { Redis } from 'ioredis';
-import { logger, QUEUES, type ReplicationJobData } from '@supastack/shared';
+import {
+  logger,
+  QUEUES,
+  type ReplicationJobData,
+  type SigningKeysApplyJobData,
+} from '@supastack/shared';
 import { handleCaddyReload } from './jobs/caddy-reload.js';
 import { handleProvision } from './jobs/provision.js';
 import { handleLifecycle, type LifecycleAction } from './jobs/lifecycle.js';
@@ -16,6 +21,7 @@ import { handleRestore, handleRestoreGc } from './jobs/restore.js';
 import { handleObserver } from './jobs/observer.js';
 import { handleReplication } from './jobs/replication.js';
 import { handleWebhookDeliveryTick } from './jobs/webhook-delivery.js';
+import { handleSigningKeysApply } from './jobs/signing-keys-apply.js';
 
 const REDIS_URL = process.env.REDIS_URL!;
 
@@ -141,6 +147,11 @@ export function startWorkers(): WorkersHandle {
       workerOpts(),
     ),
     new Worker(QUEUES.webhookDelivery, async () => handleWebhookDeliveryTick(), workerOpts()),
+    new Worker(
+      QUEUES.signingKeysApply,
+      async (job) => handleSigningKeysApply(job.data as SigningKeysApplyJobData),
+      workerOpts(),
+    ),
   ];
   for (const w of workers) {
     w.on('failed', (job, err) => {

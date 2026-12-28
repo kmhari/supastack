@@ -57,12 +57,37 @@ export interface EnvEntry {
 /** Variable names we are willing to emit. Compose accepts more; we do not. */
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
+/**
+ * The two variables that carry a project's JWT signing keys as compact JSON
+ * (GoTrue's key array and the verifiers' key set). Compose hands an unquoted
+ * JSON line to the container verbatim, so `"` is data in these two and only
+ * these two. Everything else Compose reads as structure stays refused, and the
+ * value must parse as JSON.
+ */
+const JSON_ENV_KEYS = new Set(['JWT_KEYS', 'JWT_JWKS']);
+
+function assertJsonValue(name: string, value: string): void {
+  if (value === '') return;
+  // `\s` covers line breaks; `#` after a space would start a comment
+  if (/[$`\\#\s']/.test(value)) {
+    throw new Error(
+      `env-writer: ${name} must be compact JSON without $, backtick, backslash, single quote, # or whitespace`,
+    );
+  }
+  try {
+    JSON.parse(value);
+  } catch {
+    throw new Error(`env-writer: ${name} is not valid JSON`);
+  }
+}
+
 function assertValue(name: string, value: string, trust: EnvTrustClass): void {
   if (!ENV_KEY_RE.test(name)) {
     throw new Error(
       `env-writer: refusing to emit variable with unsafe name ${JSON.stringify(name)}`,
     );
   }
+  if (JSON_ENV_KEYS.has(name)) return assertJsonValue(name, value);
   if (trust === 'generated') assertSafeForEnv(value, name);
   else assertSafeForEnvValue(value, name);
 }

@@ -14,3 +14,4 @@ export * from './sql-snippets.js';
 export * from './observability.js';
 export * from './replication.js';
 export * from './webhooks.js';
+export * from './signing-keys.js';

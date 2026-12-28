@@ -89,8 +89,15 @@ describe('error envelope + profile/org/project/api-key', () => {
   });
   it('ApiKey', () => {
     expect(ApiKeyName.parse('anon')).toBe('anon');
-    expect(ApiKeySchema.parse({ name: 'anon', api_key: 'k' })).toBeDefined();
-    expect(ApiKeySchema.safeParse({ name: 'bad', api_key: 'k' }).success).toBe(false);
+    expect(
+      ApiKeySchema.parse({ name: 'anon', api_key: 'k', id: 'anon', type: 'legacy' }),
+    ).toBeDefined();
+    expect(
+      ApiKeySchema.safeParse({ name: 'bad', api_key: 'k', id: 'bad', type: 'legacy' }).success,
+    ).toBe(false);
+    expect(
+      ApiKeySchema.safeParse({ name: 'anon', api_key: 'k', id: 'anon', type: 'secret' }).success,
+    ).toBe(false);
   });
 });
 

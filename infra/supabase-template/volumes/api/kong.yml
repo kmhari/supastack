@@ -227,6 +227,61 @@ services:
             - admin
             - anon
 
+  ## Realtime's OpenAPI and tenant endpoints are internal: not served through
+  ## the gateway (same as upstream). The platform's own health check of the
+  ## tenant is the one exception, for the service_role key only.
+  - name: realtime-v1-rest-openapi
+    _comment: 'Realtime: /realtime/v1/api/openapi/* (blocked)'
+    url: http://realtime-dev.supabase-realtime:4000/api/openapi
+    protocol: http
+    routes:
+      - name: realtime-v1-rest-openapi
+        strip_path: true
+        paths:
+          - /realtime/v1/api/openapi
+    plugins:
+      - name: request-termination
+        config:
+          status_code: 403
+          message: 'Access is forbidden.'
+
+  - name: realtime-v1-rest-tenants
+    _comment: 'Realtime: /realtime/v1/api/tenants/* (blocked)'
+    url: http://realtime-dev.supabase-realtime:4000/api/tenants
+    protocol: http
+    routes:
+      - name: realtime-v1-rest-tenants
+        strip_path: true
+        paths:
+          - /realtime/v1/api/tenants
+    plugins:
+      - name: request-termination
+        config:
+          status_code: 403
+          message: 'Access is forbidden.'
+
+  - name: realtime-v1-rest-tenant-health
+    _comment: 'Realtime: /realtime/v1/api/tenants/realtime-dev/health (service_role only)'
+    url: http://realtime-dev.supabase-realtime:4000/api/tenants/realtime-dev/health
+    protocol: http
+    routes:
+      - name: realtime-v1-rest-tenant-health
+        strip_path: true
+        methods:
+          - GET
+        paths:
+          # Regex (exact match). _format_version 2.1 adds the "~" prefix itself.
+          - /realtime/v1/api/tenants/realtime-dev/health$
+    plugins:
+      - name: key-auth
+        config:
+          hide_credentials: false
+      - name: acl
+        config:
+          hide_groups_header: true
+          allow:
+            - admin
+
   - name: realtime-v1-rest
     _comment: 'Realtime: /realtime/v1/api/* -> http://realtime:4000/api/*'
     url: http://realtime-dev.supabase-realtime:4000/api

@@ -47,6 +47,12 @@ generator). Get it wrong and PostgREST/GoTrue reject everything with opaque
 401s. Supastack generates and signs the keys per project and actively probes
 the running services before marking the project `running`.
 
+Each project has the two legacy JWT keys (`anon`, `service_role`), and they
+are always on. The newer publishable/secret keys are not issued yet: the
+dashboard's API Keys page is read-only (its create and disable controls are
+disabled), and the Management API calls to create a key or switch the legacy
+keys off answer `501 not_implemented`.
+
 ### 3. The actual Supabase Cloud dashboard experience
 
 Vanilla runs one Studio per project in its default single-project mode behind
@@ -114,6 +120,17 @@ formats are exactly as portable as on any Supabase deployment.
 
 For honesty's sake, Cloud features that neither vanilla self-hosting nor
 Supastack currently provide: preview branches, custom vanity domains per
-project, network restrictions/bans, SSL enforcement toggles, and advisors.
+project, network restrictions/bans, SSL enforcement toggles, advisors,
+and third-party auth providers (the dashboard tab is hidden).
+
+JWT signing keys are managed per project from the dashboard's JWT Keys page
+or the Management API (`/v1/projects/{ref}/config/auth/signing-keys`): add an
+ES256 or RS256 key as standby, rotate to it, then revoke and delete the old
+one. Tokens signed with the project's original HS256 secret, and its `anon`
+and `service_role` keys, stay valid throughout. Each change recreates the
+project's auth, REST, Storage and Realtime containers (about 30 seconds); if
+they do not come back healthy, the previous keys are restored. Limits: HS256
+and EdDSA keys cannot be added, at most 10 keys per project, and projects
+created before this feature answer `400 not_supported_for_project`.
 Supastack is also single-host by design — one VM runs the control plane and
 all project stacks.
