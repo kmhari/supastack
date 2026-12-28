@@ -56,7 +56,6 @@ const OFF_FLAGS = [
   'enableAccountPassword',
   'enableAccountRecoveryInterstitial',
   'enableAccountSecuritySuggestion',
-  'enableAuthRecoveryCodes',
   'enableDashboardRestoreFailedRecovery',
   'enableLogVolumeControls',
   'enablePasskeyAuth',
@@ -119,6 +118,8 @@ export const STUDIO_FLAGS: Readonly<Record<string, FlagValue>> = {
   showMemoryCommitmentRiskZones: true,
   // offers the wizard under Feature previews; it calls the same replication routes
   pipelineCreationWizard: true,
+  // GoTrue serves it (GOTRUE_MFA_RECOVERY_CODES_* in infra/docker-compose.yml)
+  enableAuthRecoveryCodes: true,
   // served by routes/platform-replication.ts
   etlEnableBigQueryPrivateAlpha: 'all',
   etlEnableClickHousePrivateAlpha: 'all',
