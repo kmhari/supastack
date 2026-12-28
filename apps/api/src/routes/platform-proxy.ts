@@ -57,14 +57,15 @@ function bodyOf(req: { body?: unknown }): Buffer {
  * Rewrite Studio storage path suffixes to match the storage-api route shape.
  *
  * Studio calls:  buckets/test/objects/list      → storage: object/list/test
+ *                buckets/test/objects/list-v2   → storage: object/list-v2/test
  *                buckets/test/objects/file.jpg   → storage: object/test/file.jpg
  *                buckets/test/objects            → storage: object/test  (upload root)
  *                buckets / buckets/test          → storage: bucket / bucket/test
  */
 export function rewriteStoragePath(suffix: string): string {
-  // buckets/:bucket/objects/list → object/list/:bucket  (POST list)
-  const listMatch = suffix.match(/^buckets\/([^/]+)\/objects\/list$/);
-  if (listMatch) return `object/list/${listMatch[1]}`;
+  // buckets/:bucket/objects/list[-v2] → object/list[-v2]/:bucket  (POST list)
+  const listMatch = suffix.match(/^buckets\/([^/]+)\/objects\/(list|list-v2)$/);
+  if (listMatch) return `object/${listMatch[2]}/${listMatch[1]}`;
 
   // buckets/:bucket/objects[/rest] → object/:bucket[/rest]  (upload, download, delete, sign)
   const objectMatch = suffix.match(/^buckets\/([^/]+)\/objects(\/.*)?$/);
@@ -72,6 +73,72 @@ export function rewriteStoragePath(suffix: string): string {
 
   // buckets[/rest] → bucket[/rest]  (list buckets, create, get, update, delete)
   return suffix.replace(/^buckets/, 'bucket');
+}
+
+const asRecord = (v: unknown): Record<string, unknown> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+
+/**
+ * Studio's sign / sign-multi / copy / move calls name the bucket in the URL and
+ * the object in the body; storage-api takes them the other way round. Returns the
+ * storage-api request, or null when the suffix is not one of these actions —
+ * without this they fall through to the upload route (`object/:bucket/<action>`).
+ */
+export function storageObjectAction(
+  suffix: string,
+  body: unknown,
+): { path: string; body: Record<string, unknown> } | null {
+  const m = suffix.match(/^buckets\/([^/]+)\/objects\/(sign|sign-multi|copy|move)$/);
+  if (!m) return null;
+  const bucket = m[1]!;
+  const action = m[2]!;
+  const b = asRecord(body);
+  if (action === 'copy' || action === 'move')
+    return {
+      path: `object/${action}`,
+      body: { bucketId: bucket, sourceKey: b.from, destinationKey: b.to },
+    };
+  if (action === 'sign-multi')
+    return { path: `object/sign/${bucket}`, body: { expiresIn: b.expiresIn, paths: b.path } };
+  const objectPath = String(b.path ?? '')
+    .split('/')
+    .map(encodeURIComponent)
+    .join('/');
+  const transform = asRecord(b.options).transform;
+  return {
+    path: `object/sign/${bucket}/${objectPath}`,
+    body: { expiresIn: b.expiresIn, ...(transform ? { transform } : {}) },
+  };
+}
+
+/**
+ * storage-api answers these actions in its own shape: `signedURL` as a path
+ * relative to /storage/v1, and `Key` for a copy. Studio reads an absolute
+ * `signedUrl`, and upstream declares `path` for a copy. Fields are added, none removed.
+ */
+export function reshapeStorageActionResponse(
+  suffix: string,
+  requestBody: unknown,
+  storageBase: string,
+  json: unknown,
+): unknown {
+  const opts = asRecord(asRecord(requestBody).options);
+  const download = opts.download
+    ? `&download=${encodeURIComponent(String(opts.downloadName ?? ''))}`
+    : '';
+  const withUrl = (item: unknown): unknown => {
+    const o = asRecord(item);
+    return typeof o.signedURL === 'string'
+      ? { ...o, signedUrl: `${storageBase}${o.signedURL}${download}` }
+      : item;
+  };
+  if (suffix.endsWith('/objects/sign-multi')) return Array.isArray(json) ? json.map(withUrl) : json;
+  if (suffix.endsWith('/objects/sign')) return withUrl(json);
+  if (suffix.endsWith('/objects/copy')) {
+    const o = asRecord(json);
+    return typeof o.Key === 'string' ? { ...o, path: o.Key } : json;
+  }
+  return json;
 }
 
 /**
@@ -203,6 +270,12 @@ export function backfillBucketName(req: {
   }
 }
 
+/** The project's public storage URL — what a browser can open. */
+function storageBaseUrl(ref: string, portKong: number): string {
+  const apex = process.env.SUPASTACK_APEX ?? '';
+  return `${apex ? `https://${ref}.${apex}` : `http://localhost:${portKong}`}/storage/v1`;
+}
+
 const STRIP_REQUEST_HEADERS = new Set(['x-connection-encrypted', 'content-length']);
 const STRIP_RESPONSE_HEADERS = new Set([
   'access-control-allow-origin',
@@ -303,9 +376,7 @@ export const platformProxyRoutes: FastifyPluginAsync = async (app) => {
           ? (body.options as Record<string, unknown>)
           : {};
 
-      const apex = process.env.SUPASTACK_APEX ?? '';
-      const base = apex ? `https://${ref}.${apex}` : `http://localhost:${inst.portKong}`;
-      const urlBase = `${base}/storage/v1/object/public/${bucket}/${objectPath}`;
+      const urlBase = `${storageBaseUrl(ref, inst.portKong)}/object/public/${bucket}/${objectPath}`;
 
       // Build optional query params from transform/download options
       const params: string[] = [];
@@ -339,7 +410,10 @@ export const platformProxyRoutes: FastifyPluginAsync = async (app) => {
       if (!inst) return;
 
       const suffix = (req.params as { ref: string; '*': string })['*'];
-      const upstreamSuffix = rewriteStoragePath(suffix);
+      const requestBody = req.body;
+      const action = req.method === 'POST' ? storageObjectAction(suffix, requestBody) : null;
+      if (action) req.body = action.body;
+      const upstreamSuffix = action?.path ?? rewriteStoragePath(suffix);
       const qs = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
       // Newer Studio sends bucket-create as {id,type,public}; storage-api needs `name`.
       backfillBucketName(req);
@@ -357,6 +431,8 @@ export const platformProxyRoutes: FastifyPluginAsync = async (app) => {
         authorization: `Bearer ${inst.serviceRoleKey}`,
       } as Record<string, string | string[] | undefined>;
       for (const k of STRIP_REQUEST_HEADERS) delete forwardHeaders[k];
+      // The answer is re-read below, so it must come back uncompressed.
+      if (action) delete forwardHeaders['accept-encoding'];
 
       let result: Awaited<ReturnType<typeof proxyToKong>>;
       try {
@@ -372,10 +448,26 @@ export const platformProxyRoutes: FastifyPluginAsync = async (app) => {
           return reply.status(err.status).send({ error: err.message });
         throw err;
       }
-      for (const [k, v] of Object.entries(result.headers)) {
-        if (!STRIP_RESPONSE_HEADERS.has(k.toLowerCase())) reply.header(k, v as string);
+      let reshaped: unknown;
+      if (action && result.status < 300) {
+        try {
+          reshaped = reshapeStorageActionResponse(
+            suffix,
+            requestBody,
+            storageBaseUrl(ref, inst.portKong),
+            JSON.parse(result.body.toString('utf8')),
+          );
+        } catch {
+          // not JSON: forward what storage-api sent
+        }
       }
-      return reply.status(result.status).send(result.body);
+      for (const [k, v] of Object.entries(result.headers)) {
+        const name = k.toLowerCase();
+        if (STRIP_RESPONSE_HEADERS.has(name)) continue;
+        if (reshaped !== undefined && name === 'content-length') continue;
+        reply.header(k, v as string);
+      }
+      return reply.status(result.status).send(reshaped ?? result.body);
     },
   });
 
