@@ -1757,9 +1757,11 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
     return reply.send({ connections: [] });
   });
 
+  // No GitHub account can be linked here. Upstream answers 404 for "none", and
+  // Studio reads exactly that as "not connected"; any 200 body shows "connected".
   app.get('/platform/integrations/github/authorization', async (req, reply) => {
     app.requireAuth(req);
-    return reply.send({ app: null });
+    return reply.status(404).send({ message: 'No GitHub authorization found' });
   });
 
   app.get('/platform/integrations/github/repositories', async (req, reply) => {
@@ -2575,15 +2577,23 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
     '/platform/organizations/:slug/members/mfa/enforcement',
     async (req, reply) => {
       app.requireAuth(req);
-      return reply.send({ required: false });
+      // `enforced` is the field upstream defines and Studio reads.
+      return reply.send({ enforced: false, required: false });
     },
   );
 
+  // Nothing here makes members use MFA, so switching it on is refused instead of
+  // answering as if it had worked.
   app.patch<SlugParams>(
     '/platform/organizations/:slug/members/mfa/enforcement',
     async (req, reply) => {
       app.requireAuth(req);
-      return reply.send(req.body ?? { required: false });
+      if ((req.body as { enforced?: unknown } | null)?.enforced === true) {
+        return reply
+          .status(400)
+          .send({ message: 'Requiring MFA for all members is not supported on self-hosted' });
+      }
+      return reply.send({ enforced: false, required: false });
     },
   );
 

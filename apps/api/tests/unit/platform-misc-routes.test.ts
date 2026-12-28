@@ -182,6 +182,66 @@ describe('PATCH /platform/notifications', () => {
   });
 });
 
+// ─── Upstream-required fields ─────────────────────────────────────────────────
+
+describe('GET /platform/integrations/github/authorization', () => {
+  it('404 — no GitHub account is linked, which Studio reads as "not connected"', async () => {
+    const app = await buildBasicApp();
+    const res = await app.inject({
+      method: 'GET',
+      url: '/platform/integrations/github/authorization',
+    });
+    expect(res.statusCode).toBe(404);
+    expect(res.json()).toHaveProperty('message');
+    await app.close();
+  });
+
+  it('401 — unauthenticated', async () => {
+    const app = await buildBasicApp(false);
+    const res = await app.inject({
+      method: 'GET',
+      url: '/platform/integrations/github/authorization',
+    });
+    expect(res.statusCode).toBe(401);
+    await app.close();
+  });
+});
+
+describe('/platform/organizations/:slug/members/mfa/enforcement', () => {
+  const url = '/platform/organizations/org1/members/mfa/enforcement';
+
+  it('GET 200 — carries the upstream `enforced` field', async () => {
+    const app = await buildBasicApp();
+    const res = await app.inject({ method: 'GET', url });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ enforced: false });
+    await app.close();
+  });
+
+  it('PATCH 200 — switching it off answers `enforced: false`', async () => {
+    const app = await buildBasicApp();
+    const res = await app.inject({ method: 'PATCH', url, payload: { enforced: false } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ enforced: false });
+    await app.close();
+  });
+
+  it('PATCH 400 — switching it on is refused, not echoed back as done', async () => {
+    const app = await buildBasicApp();
+    const res = await app.inject({ method: 'PATCH', url, payload: { enforced: true } });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toHaveProperty('message');
+    await app.close();
+  });
+
+  it('GET 401 — unauthenticated', async () => {
+    const app = await buildBasicApp(false);
+    const res = await app.inject({ method: 'GET', url });
+    expect(res.statusCode).toBe(401);
+    await app.close();
+  });
+});
+
 // ─── Available versions ───────────────────────────────────────────────────────
 
 describe('GET /platform/projects/available-versions', () => {
