@@ -36,7 +36,7 @@
   {
     "reason": "GitHub config drift. Studio calls this, but only for a project that has a GitHub connection. Sturdier than a feature flag: the gate is driven by our own api returning no connections, not by upstream config.",
     "gate": "hasConnection in hooks/misc/useGitHubConfigDrift.ts; our GET /platform/integrations/github/connections returns { connections: [] } (apps/api/src/routes/platform-misc.ts).",
-    "paths": ["/v2/projects/{}/config"]
+    "paths": ["/v2/projects/{}/config", "/platform/integrations/github/connections/{}/config"]
   },
   {
     "reason": "Feeds Studio`s own /api/scoped-access-token-permissions route, which is allowlisted for hosted mode (lib/hosted-api-allowlist.ts) and so IS live here. NOT a regression from any one sync: that route already fetched /api/v1-json and /api/v2-json, which we also do not serve, so the Scoped Access Tokens screen was already dead. Upstream asserts the route THROWS when this endpoint is unavailable, so there is no partial degradation to rely on. Closing the screen means serving all three, not just this one.",
@@ -64,7 +64,12 @@
   {
     "reason": "Analytics warehouse reads Studio calls. Cloud product, no self-hosted backend.",
     "gate": "flag list `warehouse` in hooks/misc/useIsWarehouseEnabled.ts:12; our api serves it as `none`, Studio`s empty-list value (STUDIO_FLAGS in apps/api/src/routes/studio-flags.ts).",
-    "paths": ["/platform/warehouse/{}", "/platform/warehouse/{}/metrics"]
+    "paths": [
+      "/platform/warehouse/{}",
+      "/platform/warehouse/{}/metrics",
+      "/platform/warehouse/{}/catalog",
+      "/platform/warehouse/{}/setup-status"
+    ]
   },
   {
     "reason": "The rest of the analytics warehouse surface: same product, no call site.",
@@ -120,13 +125,18 @@
     ]
   },
   {
-    "reason": "New upstream surface with no Studio call site yet: storage JWKS and bucket lifecycle, read-replica promotion, Vercel JIT access, and v2 environments, notebooks, functions, branches, backup downloads, database clone and the single-member read. Re-triage when studio-demand-diff shows a caller — the storage ones are the likeliest to matter self-hosted.",
+    "reason": "Storage URL signing keys and bucket lifecycle rules. Studio's Storage settings call these, and the storage proxy forwards them, but the pinned storage-api (v1.60.10) has no such routes and answers 404 (probed 2026-12-28). The URL signing keys page shows \"Failed to retrieve URL signing keys\". Fix: answer them here, hide the page, or bump Storage to a version that has them.",
     "paths": [
       "/platform/storage/{}/buckets/{}/lifecycle",
       "/platform/storage/{}/jwks",
       "/platform/storage/{}/jwks/url-signing/standby",
       "/platform/storage/{}/jwks/url-signing/standby/{}/swap",
-      "/platform/storage/{}/jwks/{}",
+      "/platform/storage/{}/jwks/{}"
+    ]
+  },
+  {
+    "reason": "New upstream surface with no Studio call site yet: read-replica promotion, Vercel JIT access, and v2 environments, notebooks, functions, branches, backup downloads, database clone and the single-member read. Re-triage when studio-demand-diff shows a caller.",
+    "paths": [
       "/platform/projects/{}/read-replicas/promote",
       "/platform/integrations/vercel/connections/{}/enable-jit-access",
       "/v2/organizations/{}/members/{}",
@@ -151,6 +161,107 @@
       "/v1/projects/{}/analytics/metrics",
       "/v1/projects/{}/network-restrictions/review",
       "/v1/projects/{}/oauth/token"
+    ]
+  },
+  {
+    "reason": "Per-branch operations and branch action runs. Studio calls them only for a branch row taken from the project's branch list. We have no branching: the list is always empty and is_branch_enabled is false, so no branch row, merge page or header merge button ever renders. The Branches page is reachable (top-bar branch dropdown > Manage branches) but shows only a loader.",
+    "gate": "Data gate: our GET /v1/projects/:ref/branches returns [] (apps/api/src/server.ts:331) and buildProject sends is_branch_enabled: false (apps/api/src/routes/platform-misc.ts:5991). Callers: components/interfaces/BranchManagement/Overview.tsx:292-330 (row actions), BranchPanels.tsx:145 (WorkflowLogs), MergeRequestButton.tsx:43 (returns null without a branch), routes/project/$ref/merge.tsx:304-324 (bail on !parentProjectRef). Serving a non-empty branch list makes all of these live.",
+    "paths": [
+      "/v1/branches/{}",
+      "/v1/branches/{}/diff",
+      "/v1/branches/{}/merge",
+      "/v1/branches/{}/push",
+      "/v1/branches/{}/reset",
+      "/v1/branches/{}/restore",
+      "/v1/projects/{}/actions",
+      "/v1/projects/{}/actions/{}",
+      "/v1/projects/{}/actions/{}/logs"
+    ]
+  },
+  {
+    "reason": "Create a branch. The UI IS reachable: 'Create branch' in the top-bar branch dropdown (shown unconditionally), the Branches page header, the command menu, and /project/<ref>?enableBranching=true. The dialog opens but Create does nothing (console error 'Project ref is required'). The GitHub-settings path cannot pick a repository. FRAGILE: the block is a side effect of our project detail sending parent_project_ref: null instead of omitting it.",
+    "gate": "CreateBranchModal.tsx:79-81 treats parent_project_ref !== undefined as 'is a branch', so null sets projectRef = null and onSubmit returns at :277. Source: buildProject's parent_project_ref: null (apps/api/src/routes/platform-misc.ts:5996). Omitting that field makes this POST fire. GitHub form path: our GET /platform/integrations/github/repositories returns [] and POST .../authorization returns 400 (platform-misc.ts:1712,4446), so GitHubIntegrationConnectionForm.tsx:193/287 never gets a repositoryId.",
+    "paths": ["/v1/projects/{}/branches"]
+  },
+  {
+    "reason": "Wake a hibernated project. Studio calls this from inside the project-detail query, but only for a project that is ACTIVE_HEALTHY and hibernating. Our instances never hibernate.",
+    "gate": "data?.is_hibernating in data/projects/project-detail-query.ts:46. Our GET /platform/projects/:ref (buildProject in apps/api/src/routes/platform-misc.ts) never sends is_hibernating. Adding that field makes this call live.",
+    "paths": ["/platform/projects/{}/wake"]
+  },
+  {
+    "reason": "Point-in-time restore. supastack has no WAL archiving, so it offers no PITR. The restore form only renders once the backups response says PITR is on.",
+    "gate": "backups.pitr_enabled in routes/project/$ref/database/backups/pitr.tsx:85,127. listBackupsForPlatform (apps/api/src/services/backups-mgmt-service.ts) hardcodes pitr_enabled: false, and POST /platform/projects/:ref/billing/addons returns 400, so the PITR add-on cannot be turned on.",
+    "paths": ["/platform/database/{}/backups/pitr"]
+  },
+  {
+    "reason": "Read replicas: AWS-only Cloud infrastructure. The Settings > Infrastructure section and the Add dialog DO render, but the submit button is disabled. No Drop control appears, because no replica exists.",
+    "gate": "Setup: canDeployReplica in ReadReplicaForm/useCheckEligibilityDeployReplica.ts:80 needs cloud_provider === 'AWS' and is_physical_backups_enabled. buildProject sends 'SUPASTACK' and false. Remove: every Drop entry (ReadReplicasSection.tsx:64, MapView.tsx:311) needs a non-primary row, and GET /platform/projects/:ref/databases returns only the primary.",
+    "paths": ["/v1/projects/{}/read-replicas/setup", "/v1/projects/{}/read-replicas/remove"]
+  },
+  {
+    "reason": "Just-in-time database access (feature preview 'Database token access'). Its controls mount only behind a flag plus a per-browser opt-in. GET /v1/projects/{}/jit-access is answered (state: unavailable); only the write on that path is left out.",
+    "gate": "useIsJitDbAccessEnabled in components/interfaces/App/FeaturePreview/FeaturePreviewContext.tsx:145 = useFlag(`jitDbAccess`) && local opt-in. The flag is off in OFF_FLAGS (apps/api/src/routes/studio-flags.ts), which also removes the preview from the list (useFeaturePreviews.ts:215). Turning it on makes these calls live.",
+    "paths": [
+      "/v1/projects/{}/database/jit",
+      "/v1/projects/{}/database/jit/{}",
+      "/v1/projects/{}/jit-access"
+    ]
+  },
+  {
+    "reason": "Project claim: a third-party app hands a project it created to a Supabase org. Studio has no in-app link to /claim-project. It is entered only from the upstream OAuth redirect /v1/oauth/authorize/project-claim, which we do not serve, and no endpoint here creates claim tokens.",
+    "gate": "Route reachable only by URL with auth_id + token (routes/claim-project.tsx). The GET fires only after an org is chosen; the POST only after the GET succeeds.",
+    "paths": ["/v1/organizations/{}/project-claim/{}"]
+  },
+  {
+    "reason": "Temporarily disable disk-full read-only mode. Cloud switches this on at 95% disk. supastack does not.",
+    "gate": "is_readonly_mode_enabled from resource warnings in components/interfaces/Settings/Database/DatabaseReadOnlyAlert.tsx:21. Our GET /platform/projects-resource-warnings returns [].",
+    "paths": ["/v1/projects/{}/readonly/temporary-disable"]
+  },
+  {
+    "reason": "In-place Postgres major upgrade. Not offered on self-hosted.",
+    "gate": "data.eligible in components/interfaces/Settings/General/ServiceVersions/ServiceVersionsSection.tsx:225. Our GET /v1/projects/:ref/upgrade/eligibility (apps/api/src/server.ts) returns eligible: false. Returning true makes the upgrade dialog live.",
+    "paths": ["/v1/projects/{}/upgrade"]
+  },
+  {
+    "reason": "Custom hostnames (Cloudflare-for-SaaS on Cloud). Settings > General shows the 'Pro Plan add-on' upsell instead of the setup panels.",
+    "gate": "hasCustomDomainAddon in components/interfaces/Settings/General/CustomDomainConfig/CustomDomainConfig.tsx:49,114 and custom-domains-query.ts:121. GET /platform/projects/:ref/billing/addons returns selected_addons: [] and the POST returns 400. Watch it: if a custom_domain add-on ever appears, our GET /v1/projects/:ref/custom-hostname answers status 1_not_started, which mounts CustomDomainVerify, which calls reverify and delete.",
+    "paths": [
+      "/v1/projects/{}/custom-hostname",
+      "/v1/projects/{}/custom-hostname/activate",
+      "/v1/projects/{}/custom-hostname/initialize",
+      "/v1/projects/{}/custom-hostname/reverify"
+    ]
+  },
+  {
+    "reason": "Support-chat sync to Front (the AI assistant follow-up on a filed support ticket). Fire-and-forget. Studio calls it only for chats tagged by the support success card. Escalation and resolve also need a Front conversation id, which our /platform/feedback/send never returns.",
+    "gate": "useFlag(`supportAssistantFollowUp`) in components/interfaces/Support/SupportSidebarForm.tsx:50 (card mount :104). The flag is off in OFF_FLAGS (apps/api/src/routes/studio-flags.ts); turning it on there makes these calls live.",
+    "paths": [
+      "/platform/feedback/conversations/messages",
+      "/platform/feedback/conversations/escalation",
+      "/platform/feedback/conversations/resolve"
+    ]
+  },
+  {
+    "reason": "Partner (marketplace OAuth) integration status. Studio calls it only when an integration of type oauth exists, and those come only from the remote marketplace listings.",
+    "gate": "marketplace listings are empty: our Studio image never sets NEXT_PUBLIC_MARKETPLACE_API_URL (infra/studio-platform/Dockerfile), so packages/common/marketplace-client.ts has no backend and hasOAuthIntegration (useInstalledIntegrations.tsx:42) stays false. Baking a marketplace URL into the image would make this call live.",
+    "paths": ["/platform/integrations/partners/{}"]
+  },
+  {
+    "reason": "Org audit log drain connection test. Studio calls it from the per-drain row on Organization settings > Audit Log Drains.",
+    "gate": "useFlag(`auditLogsLogDrain`) in routes/_app/org/$slug/audit-log-drains.tsx:33 and OrganizationSettingsLayout.tsx:164. The flag is off in OFF_FLAGS (apps/api/src/routes/studio-flags.ts). Even with it on, our GET audit-log-drains returns [] so no row renders a Test action. Watch it: our POST create returns a 201 stub that persists nothing.",
+    "paths": ["/platform/organizations/{}/analytics/audit-log-drains/{}/test"]
+  },
+  {
+    "reason": "Dashboard self-sign-up. Deliberately not served (invite-only; tests/unit/no-open-signup.test.ts guards it).",
+    "gate": "dashboard_auth:sign_up=false in the Studio fork's enabled-features.json (SUPASTACK-PATCHES.md patch 1); routes/_auth/sign-up.tsx:45 renders UnknownInterface.",
+    "paths": ["/platform/signup"]
+  },
+  {
+    "reason": "Third-party auth integrations (Clerk, Auth0, Firebase, Cognito, WorkOS, custom OIDC). Not built: it needs each project's PostgREST, Realtime and Storage to trust the provider's keys. GET on the first path stays served (an empty list) for CLI and MCP clients.",
+    "gate": "disabled_features `authentication:third_party_auth` in our /platform/profile (apps/api/src/routes/platform-misc.ts) hides the tab (AuthProvidersLayout.tsx:31-37), and the route renders UnknownInterface (routes/project/$ref/auth/third-party.tsx:32-37). Removing that entry makes Add provider live.",
+    "paths": [
+      "/v1/projects/{}/config/auth/third-party-auth",
+      "/v1/projects/{}/config/auth/third-party-auth/{}"
     ]
   }
 ]

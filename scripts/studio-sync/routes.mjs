@@ -5,6 +5,7 @@
 // dump-routes.sh (Fastify's own onRoute hook). Do NOT substitute a grep for
 // path literals: routes built from a template (`${base}/endpoints`) or mounted
 // under a prefix never appear in one, and quoted strings that are not routes do.
+// Also holds compareShape, the --probe check, so its self-check runs here.
 //
 // Self-check: node scripts/studio-sync/routes.mjs
 
@@ -135,6 +136,97 @@ export function moduleOf(path) {
   return MODULE_ALIASES[segment] ?? segment;
 }
 
+// --probe: does a live JSON body have the shape upstream declares? `leaves` are
+// api-contract-diff's flattened 200 response, `{ segs, text }`, with segs taken
+// from below `content.application/json` (`['data', '[]', 'name?']`).
+//
+// problems: a field upstream requires is absent, a list where it has an object
+//   (or the reverse), or a primitive of the wrong JSON type.
+// extra: keys we send that upstream does not declare. Information only: an
+//   extra field breaks nothing, and the owner's rule is that they stay.
+// A null is accepted anywhere: upstream declares most of them nullable and the
+// generated types do not always say so.
+const jsonKind = (v) => (v === null ? 'null' : Array.isArray(v) ? 'list' : typeof v);
+const kindOf = (v) =>
+  Array.isArray(v) ? 'a list' : typeof v === 'object' ? 'an object' : `a ${typeof v}`;
+
+// The JSON kinds a leaf type allows, or null when it is not a union of plain
+// primitives (an inline object, `unknown`, `nullable`) and is not type-checked.
+function primitiveKinds(text) {
+  const kinds = new Set();
+  for (const t of text.split(' | ')) {
+    if (t === 'string' || t.startsWith('"')) kinds.add('string');
+    else if (t === 'number' || /^-?\d/.test(t)) kinds.add('number');
+    else if (t === 'boolean' || t === 'true' || t === 'false') kinds.add('boolean');
+    else if (t === 'null' || t === 'undefined') kinds.add('null');
+    else return null;
+  }
+  return kinds;
+}
+
+export function compareShape(body, leaves) {
+  const problems = new Set();
+  const extra = new Set();
+  // Container path -> the field names upstream declares there; null = an index
+  // signature, so any key is declared.
+  const declared = new Map();
+  for (const { segs } of leaves) {
+    let at = 'body';
+    for (const seg of segs) {
+      if (seg === '[]') at += '[]';
+      else if (seg.startsWith('[')) {
+        declared.set(at, null);
+        break;
+      } else {
+        const name = seg.replace(/\?$/, '');
+        if (declared.get(at) !== null) declared.set(at, (declared.get(at) ?? new Set()).add(name));
+        at += `.${name}`;
+      }
+    }
+  }
+  const walk = (v, segs, at, type) => {
+    if (v === null || v === undefined) return;
+    if (!segs.length) {
+      reached.add(leaf);
+      const kinds = primitiveKinds(type);
+      if (kinds && !kinds.has(jsonKind(v)))
+        problems.add(`${at}: expected ${type}, got ${kindOf(v)}`);
+      return;
+    }
+    const [seg, ...rest] = segs;
+    if (seg === '[]') {
+      if (!Array.isArray(v)) return void problems.add(`${at}: expected a list, got ${kindOf(v)}`);
+      return v.slice(0, 3).forEach((el) => walk(el, rest, `${at}[]`, type));
+    }
+    if (seg.startsWith('[')) return; // index signature: any key satisfies it
+    if (typeof v !== 'object' || Array.isArray(v))
+      return void problems.add(`${at}: expected an object, got ${kindOf(v)}`);
+    const name = seg.replace(/\?$/, '');
+    if (name in v) walk(v[name], rest, `${at}.${name}`, type);
+    else if (name === seg) {
+      // The leaf's own type when the missing field is the leaf; else its container.
+      const want = !rest.length ? type : rest[0] === '[]' ? 'list' : 'object';
+      problems.add(`${at}.${name}: missing, upstream requires it (${want})`);
+    }
+  };
+  const extras = (v, at) => {
+    if (v === null || typeof v !== 'object') return;
+    if (Array.isArray(v)) return v.slice(0, 3).forEach((el) => extras(el, `${at}[]`));
+    const names = declared.get(at);
+    if (!names) return; // undeclared container or index signature
+    for (const [k, x] of Object.entries(v))
+      if (names.has(k)) extras(x, `${at}.${k}`);
+      else extra.add(`${at}.${k}: ${jsonKind(x)}`);
+  };
+  // checked: leaves that met a real value. An empty list or a null passes the
+  // walk without testing anything below it; this says how much was compared.
+  const reached = new Set();
+  let leaf;
+  for (leaf of leaves) walk(body, leaf.segs, 'body', leaf.text);
+  extras(body, 'body');
+  return { problems: [...problems], extra: [...extra], checked: reached.size };
+}
+
 // process.exit() straight after console.log drops everything past the pipe
 // buffer (64 KiB) when stdout is a pipe, so a caller reading --json gets half a
 // document. Wait for the write, then exit.
@@ -186,5 +278,53 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     ['/platform/projects/:ref/brand-new-area/x', 'brand-new-area'], // unknown keeps its name
   ])
     assert.equal(moduleOf(path), module, path);
+
+  const leaves = [
+    { segs: ['data', '[]', 'id'], text: 'string' },
+    { segs: ['data', '[]', 'size?'], text: 'number | null' },
+    { segs: ['data', '[]', 'public'], text: 'boolean' },
+    { segs: ['data', '[]', 'kind'], text: '"STANDARD" | "ANALYTICS"' },
+    { segs: ['meta', '[string]'], text: 'unknown' },
+  ];
+  const item = { id: 'a', size: 1, public: true, kind: 'STANDARD' };
+  assert.deepEqual(compareShape({ data: [item], meta: { any: 1 } }, leaves), {
+    problems: [],
+    extra: [],
+    checked: 4, // meta's index signature has no leaf value to meet
+  });
+  // an empty list matches, but nothing inside it was compared
+  assert.deepEqual(compareShape({ data: [], meta: {} }, leaves), {
+    problems: [],
+    extra: [],
+    checked: 0,
+  });
+  // null for a required leaf and an absent optional one are both fine
+  assert.deepEqual(
+    compareShape({ data: [{ ...item, size: undefined, id: null }], meta: {} }, leaves).problems,
+    [],
+  );
+  assert.deepEqual(compareShape({ data: [{ ...item, owner: 'x' }], meta: {}, more: [] }, leaves), {
+    problems: [],
+    extra: ['body.data[].owner: string', 'body.more: list'], // meta's keys: index signature
+    checked: 4,
+  });
+  assert.deepEqual(compareShape({ data: { id: 'a' }, meta: {} }, leaves).problems, [
+    'body.data: expected a list, got an object',
+  ]);
+  assert.deepEqual(
+    compareShape({ data: [{ id: 7, size: '1', kind: 2 }], meta: {} }, leaves).problems.sort(),
+    [
+      'body.data[].id: expected string, got a number',
+      'body.data[].kind: expected "STANDARD" | "ANALYTICS", got a number',
+      'body.data[].public: missing, upstream requires it (boolean)',
+      'body.data[].size: expected number | null, got a string',
+    ],
+  );
+  assert.deepEqual(compareShape([], leaves).problems, ['body: expected an object, got a list']);
+  // a top-level list of primitives, and a leaf type this does not check
+  assert.deepEqual(compareShape(['a', 1], [{ segs: ['[]'], text: 'string' }]).problems, [
+    'body[]: expected string, got a number',
+  ]);
+  assert.deepEqual(compareShape({ x: 1 }, [{ segs: ['x'], text: '{a: string}' }]).problems, []);
   console.log('routes.mjs self-check passed');
 }

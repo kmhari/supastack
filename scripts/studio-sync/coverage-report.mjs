@@ -14,6 +14,8 @@
 //   --manifest <path>  route manifest (default: ./route-manifest.json)
 //   --base, --head     passed to api-contract-diff
 //   --out <path>       page to write (default: ./studio-coverage.html)
+//   --probe <url>, --ref, --org   passed to api-contract-diff; each probed
+//                      operation's verdict leads its Note (needs SUPASTACK_PROBE_TOKEN)
 //
 // Exit: 0 page written | 2 usage error or a script it runs failed
 
@@ -59,14 +61,34 @@ function run(script, extra = []) {
   return JSON.parse(r.stdout);
 }
 
-const refs = ['base', 'head'].flatMap((k) => (opts[k] ? [`--${k}`, opts[k]] : []));
+const refs = ['base', 'head', 'probe', 'ref', 'org'].flatMap((k) =>
+  opts[k] ? [`--${k}`, opts[k]] : [],
+);
 const contract = run('./api-contract-diff.mjs', refs);
+// --probe: one short verdict per probed operation, shown at the head of its note.
+const probeNote = new Map(
+  (contract.probed?.rows ?? []).map((r) => [
+    `${r.method} ${shape(r.path)}`,
+    {
+      ok: r.checked?.startsWith('0/')
+        ? 'Live probe: matches, but no field value came back to compare.'
+        : 'Live probe: matches upstream.',
+      differs: `Live probe: shape differs (${r.problems?.length}).`,
+      error: `Live probe: answered ${r.status}.`,
+      'not probed': `Live probe: not probed, ${r.reason}.`,
+    }[r.result],
+  ]),
+);
 const demand = run('./studio-demand-diff.mjs');
 
 // One row per operation, keyed by method + path shape so `{ref}` upstream and
 // `{projectRef}` in a Studio call site land on the same row.
 const rows = new Map();
 const note = (method, path, answer) => {
+  const live = probeNote.get(`${method} ${shape(path)}`);
+  return live ? `${live} ${baseNote(method, path, answer)}` : baseNote(method, path, answer);
+};
+const baseNote = (method, path, answer) => {
   if (answer === 'proxy') return `Forwarded by ${routes.answer(method, path).via}`;
   if (answer !== 'triaged') return '';
   const t = triage.get(shape(path));

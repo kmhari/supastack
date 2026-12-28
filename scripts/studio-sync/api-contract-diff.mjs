@@ -23,10 +23,13 @@
 //   --coverage       list every upstream operation at head that we do not answer
 //                    (the counts always print; this adds the paths)
 //   --json           emit machine-readable findings instead of the report
-//   --probe <url>    also GET every implemented route on a running api and check
-//                    its JSON against head. Read-only. Needs SUPASTACK_PROBE_TOKEN
-//                    in the environment, plus --ref <project> and --org <slug> to
-//                    fill `{ref}` and `{slug}`; routes with other params are skipped.
+//   --probe <url>    also GET every implemented AND every proxied route on a running
+//                    api (the api origin Studio calls, https://api.<apex>) and check
+//                    its JSON against head. Read-only: GETs, plus the two POSTs in
+//                    READ_POSTS that only read. Needs SUPASTACK_PROBE_TOKEN in the
+//                    environment, plus --ref <project> and --org <slug> to fill
+//                    `{ref}` and `{slug}`. A proxied path's other ids come from the
+//                    list one segment up; our own routes with other params are skipped.
 //
 // Exit: 0 no actionable drift | 1 endpoints we implement moved, a probed
 //       response does not match upstream, or the triage list is out of date
@@ -37,7 +40,14 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve as resolvePath } from 'node:path';
 import ts from 'typescript';
-import { loadManifest, loadTriage, printJsonAndExit, routeTable, shape } from './routes.mjs';
+import {
+  compareShape,
+  loadManifest,
+  loadTriage,
+  printJsonAndExit,
+  routeTable,
+  shape,
+} from './routes.mjs';
 
 const UPSTREAM_REPO = 'supabase/supabase';
 const FORK_REPO = 'kmhari/supabase';
@@ -352,11 +362,20 @@ function analyse(surface) {
     }
     coverage.push({ path: inHead.path, methods });
     const mine = ours(s, inHead.body);
-    if (triage && mine.length) servedTriage.push(s);
+    // A triage note covers the methods we leave unanswered on a path; other
+    // methods there may be served (GET a list, but not POST to it). The note is
+    // out of date only once nothing on the path is left for it to explain.
+    if (triage && mine.length && !Object.values(methods).includes('triaged')) servedTriage.push(s);
 
-    if (mine.includes('GET')) {
-      const leaves = inHead.body.filter((l) => JSON_200.every((seg, i) => l.segs[i] === seg));
-      if (leaves.length) probeTargets.push({ path: inHead.path, leaves });
+    for (const [m, kind] of Object.entries(methods)) {
+      if (kind !== 'own' && kind !== 'proxy') continue;
+      if (m !== 'GET' && !(m === 'POST' && READ_POSTS[s])) continue;
+      const leaves = inHead.body
+        .filter((l) => l.segs[0] === m && JSON_OK.test(l.segs.slice(1, 5).join(' ')))
+        .map((l) => ({ segs: l.segs.slice(5), text: l.text }));
+      // A proxied call with nothing to compare is still reported, as not probed.
+      if (leaves.length || kind === 'proxy')
+        probeTargets.push({ method: m, path: inHead.path, answer: kind, leaves });
     }
 
     const inBase = baseByShape.get(s);
@@ -408,36 +427,28 @@ function analyse(surface) {
 // never matched upstream is invisible to it: /platform/projects/{ref}/config/supavisor
 // returned an object where upstream has always returned a list, no diff ever
 // flagged it, and a rebuilt Studio crashed on `data.find`. Only asking a running
-// api shows that, so --probe does: presence of every field upstream requires, and
-// list-versus-object at every level. It does not check leaf types.
-const JSON_200 = ['GET', 'responses', '200', 'content', 'application/json'];
-const kindOf = (v) =>
-  Array.isArray(v) ? 'a list' : typeof v === 'object' ? 'an object' : `a ${typeof v}`;
+// api shows that, so --probe does, with compareShape (routes.mjs): every field
+// upstream requires, list-versus-object at every level, primitive leaf types,
+// and — as information — fields upstream does not declare.
+//
+// Proxied calls are probed too: we forward them unchanged, so the service behind
+// the proxy (storage-api, pg-meta, GoTrue, Logflare) decides the shape, and
+// nothing else compares what it returns with what Studio is typed against.
+//
+// Output never carries a response VALUE: bodies hold API keys and user data.
+// Only key paths, JSON kinds, status codes and content types are reported.
+// The success body: 200 for a GET, 201 for most POSTs (upstream is NestJS).
+// Studio's client takes any 2xx as data, so either status is a success here.
+const JSON_OK = /^responses 20[01] content application\/json$/;
 
-function mismatches(body, leaves) {
-  const found = new Set();
-  const walk = (v, segs, at, type) => {
-    // A null where upstream has an object is common and usually declared nullable.
-    if (!segs.length || v === null || v === undefined) return;
-    const [seg, ...rest] = segs;
-    if (seg === '[]') {
-      if (!Array.isArray(v)) return void found.add(`${at}: expected a list, got ${kindOf(v)}`);
-      return v.slice(0, 3).forEach((el) => walk(el, rest, `${at}[]`, type));
-    }
-    if (seg.startsWith('[')) return; // index signature: any key satisfies it
-    if (typeof v !== 'object' || Array.isArray(v))
-      return void found.add(`${at}: expected an object, got ${kindOf(v)}`);
-    const name = seg.replace(/\?$/, '');
-    if (name in v) walk(v[name], rest, `${at}.${name}`, type);
-    else if (name === seg) {
-      // The leaf's own type when the missing field is the leaf; else its container.
-      const want = !rest.length ? type : rest[0] === '[]' ? 'list' : 'object';
-      found.add(`${at}.${name}: missing, upstream requires it (${want})`);
-    }
-  };
-  for (const l of leaves) walk(body, l.segs.slice(JSON_200.length), 'body', l.text);
-  return [...found];
-}
+// POSTs that only read, sent by --probe with this body. Checked by reading the
+// handler in platform-proxy.ts: objects/list becomes storage-api
+// `POST /object/list/<bucket>`. objects/list-v2, sign, sign-multi, move and copy
+// are NOT here: rewriteStoragePath maps them to `object/<bucket>/<name>`, which
+// storage-api reads as an object UPLOAD. pg-meta/query declares no body to check.
+const READ_POSTS = {
+  '/platform/storage/{}/buckets/{}/objects/list': { path: '', options: { limit: 5, offset: 0 } },
+};
 
 async function probe(url, targets) {
   const token = process.env.SUPASTACK_PROBE_TOKEN;
@@ -445,38 +456,94 @@ async function probe(url, targets) {
     console.error('FATAL: --probe needs SUPASTACK_PROBE_TOKEN in the environment');
     process.exit(2);
   }
-  const fill = { ref: opts.ref, slug: opts.org };
-  const out = { matched: 0, skipped: 0, mismatched: [], notOk: [] };
-  for (const t of targets) {
-    const names = [...t.path.matchAll(/\{([^}]+)\}/g)].map((m) => m[1]);
-    if (names.some((n) => !fill[n])) {
-      out.skipped++;
-      continue;
-    }
-    let status;
-    let body;
+  const call = async (method, path, body) => {
     try {
-      const res = await fetch(
-        url.replace(/\/$/, '') + t.path.replace(/\{([^}]+)\}/g, (_, n) => fill[n]),
-        {
-          headers: { authorization: `Bearer ${token}` },
-          signal: AbortSignal.timeout(15_000),
+      const res = await fetch(url.replace(/\/$/, '') + path, {
+        method,
+        headers: {
+          authorization: `Bearer ${token}`,
+          ...(body && { 'content-type': 'application/json' }),
         },
-      );
-      status = res.status;
-      body = status === 200 ? await res.json() : undefined;
-    } catch (err) {
-      status = err.name === 'SyntaxError' ? 'not JSON' : 'no answer';
+        body: body && JSON.stringify(body),
+        signal: AbortSignal.timeout(15_000),
+      });
+      const type = res.headers.get('content-type')?.split(';')[0] ?? 'no content-type';
+      const text = await res.text();
+      if (res.status !== 200 && res.status !== 201) return { status: res.status, type };
+      try {
+        return { status: res.status, type, json: JSON.parse(text) };
+      } catch {
+        return { status: 'not JSON', type };
+      }
+    } catch {
+      return { status: 'no answer', type: '-' };
     }
-    if (body === undefined) {
-      out.notOk.push({ path: t.path, status });
+  };
+
+  // shortcut: a proxied call's path id is read from the first item of the list
+  // one segment up (`…/buckets` for `…/buckets/{id}`), as its id, kid, name or
+  // namespace. Our own routes keep the old rule (only {ref} and {slug}). Widen
+  // when a proxied list stops answering at its parent path.
+  const fixed = { ref: opts.ref, slug: opts.org };
+  const lists = new Map();
+  async function fill(t) {
+    const parts = t.path.split('/');
+    for (let i = 0; i < parts.length; i++) {
+      const name = parts[i].match(/^\{(.+)\}$/)?.[1];
+      if (!name) continue;
+      if (name in fixed) {
+        if (!fixed[name]) return { reason: `needs --${name === 'slug' ? 'org' : name}` };
+        parts[i] = fixed[name];
+        continue;
+      }
+      if (t.answer !== 'proxy') return { reason: `a {${name}} we cannot fill` };
+      const parent = parts.slice(0, i).join('/');
+      if (!lists.has(parent)) lists.set(parent, call('GET', parent));
+      const r = await lists.get(parent);
+      if (r.json === undefined) return { reason: `listing ${parts[i - 1]} answered ${r.status}` };
+      const items = Array.isArray(r.json)
+        ? r.json
+        : (Object.values(r.json ?? {}).find(Array.isArray) ?? []);
+      const first = items[0];
+      const id =
+        typeof first === 'string'
+          ? first
+          : (first?.id ?? first?.kid ?? first?.name ?? first?.namespace);
+      if (id === undefined || id === null) return { reason: `no ${parts[i - 1]} to ask for` };
+      parts[i] = encodeURIComponent(String(id));
+    }
+    return { path: parts.join('/') };
+  }
+
+  const rows = [];
+  for (const t of targets) {
+    const row = { method: t.method, path: t.path, answer: t.answer };
+    rows.push(row);
+    if (!t.leaves.length) {
+      Object.assign(row, { result: 'not probed', reason: 'upstream declares no JSON body' });
       continue;
     }
-    const problems = mismatches(body, t.leaves);
-    if (problems.length) out.mismatched.push({ path: t.path, problems });
-    else out.matched++;
+    const filled = await fill(t);
+    if (!filled.path) {
+      Object.assign(row, { result: 'not probed', reason: filled.reason });
+      continue;
+    }
+    const res = await call(t.method, filled.path, READ_POSTS[shape(t.path)]);
+    if (res.json === undefined) {
+      Object.assign(row, { result: 'error', status: res.status, type: res.type });
+      continue;
+    }
+    const { problems, extra, checked } = compareShape(res.json, t.leaves);
+    // checked/leaves says how much was really compared: an empty list matches
+    // any declared item shape without testing a single field of it.
+    Object.assign(row, {
+      result: problems.length ? 'differs' : 'ok',
+      problems,
+      extra,
+      checked: `${checked}/${t.leaves.length}`,
+    });
   }
-  return out;
+  return { rows, readPosts: Object.keys(READ_POSTS) };
 }
 
 const reports = SURFACES.map(analyse);
@@ -506,7 +573,7 @@ const actionable =
   reports.reduce((n, r) => n + r.removed.length + r.changed.length, 0) +
   staleTriage.length +
   servedTriage.length +
-  (probed?.mismatched.length ?? 0);
+  (probed?.rows.filter((r) => r.result === 'differs').length ?? 0);
 
 if (opts.json)
   await printJsonAndExit(
@@ -601,31 +668,48 @@ for (const r of reports) {
 
 if (probed) {
   console.log(`── live responses from ${opts.probe} ─────────────────────────────────────────`);
-  console.log(
-    `\n  ${probed.matched} match upstream | ${probed.mismatched.length} do not | ` +
-      `${probed.notOk.length} did not answer 200 | ${probed.skipped} skipped (a param we cannot fill)\n`,
-  );
-  if (probed.mismatched.length) {
-    console.log(`  MISMATCH — our response is not the shape upstream declares`);
-    for (const x of probed.mismatched) {
-      console.log(`    ${x.path}`);
-      for (const l of x.problems) console.log(`        ${l}`);
+  const label = { own: 'our handler', proxy: 'proxied (forwarded unchanged)' };
+  for (const answer of ['own', 'proxy']) {
+    const rows = probed.rows.filter((r) => r.answer === answer);
+    const of = (result) => rows.filter((r) => r.result === result);
+    const call = (r) => `${r.method} ${r.path}`;
+    console.log(
+      `\n  ${label[answer]}: ${rows.length} call(s) | ${of('ok').length} match upstream ` +
+        `(${of('ok').filter((r) => r.checked.startsWith('0/')).length} with no field value to compare) | ` +
+        `${of('differs').length} do not | ${of('error').length} did not answer 200 | ` +
+        `${of('not probed').length} not probed\n`,
+    );
+    if (of('differs').length) {
+      console.log(`  MISMATCH — the response is not the shape upstream declares`);
+      for (const r of of('differs')) {
+        console.log(`    ${call(r)}`);
+        for (const l of r.problems) console.log(`        ${l}`);
+      }
+      console.log();
     }
-    console.log();
+    const extra = rows.filter((r) => r.extra?.length);
+    if (extra.length) {
+      console.log(`  extra fields upstream does not declare (information, not a finding)`);
+      for (const r of extra) console.log(`    ${call(r)}\n        ${r.extra.join('\n        ')}`);
+      console.log();
+    }
+    if (of('error').length) {
+      // Not counted as findings: a 400 for a missing query param or a 404 for an
+      // absent resource is a correct answer. A 500 here is worth a look.
+      console.log(`  not 200 (not counted)`);
+      for (const r of of('error')) console.log(`    ${r.status} ${r.type}  ${call(r)}`);
+      console.log();
+    }
+    // Our own routes with an id in the path are many and are skipped by design.
+    if (answer === 'proxy' && of('not probed').length) {
+      console.log(`  not probed`);
+      for (const r of of('not probed')) console.log(`    ${call(r)}  — ${r.reason}`);
+      console.log();
+    }
   }
-  if (probed.notOk.length) {
-    // Not counted as findings: a 400 for a missing query param or a 404 for an
-    // absent resource is a correct answer. A 500 here is worth a look.
-    console.log(`  not 200 (not counted)`);
-    for (const status of new Set(probed.notOk.map((x) => x.status)))
-      console.log(
-        `    ${status}: ${probed.notOk
-          .filter((x) => x.status === status)
-          .map((x) => x.path)
-          .join('  ')}`,
-      );
-    console.log();
-  }
+  console.log(
+    `  POSTs allowed because they only read (sent once their ids resolve):${probed.readPosts.join('  ')}\n`,
+  );
 }
 
 if (staleTriage.length || servedTriage.length) {
@@ -638,7 +722,7 @@ if (staleTriage.length || servedTriage.length) {
   }
   if (servedTriage.length) {
     console.log(
-      `\n  STALE — we justify not serving it, and a handler of ours answers it (${servedTriage.length})`,
+      `\n  STALE — we justify not serving it, and our handlers now answer every method on it (${servedTriage.length})`,
     );
     for (const x of servedTriage) console.log(`    ${x}`);
   }

@@ -141,6 +141,29 @@
         text-align: right;
         font-variant-numeric: tabular-nums;
       }
+      .legend {
+        display: grid;
+        grid-template-columns: 13em minmax(0, 70ch);
+        gap: 8px 20px;
+        margin: 12px 0 0;
+      }
+      .legend dt {
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      .legend dd {
+        margin: 0;
+        color: var(--ink-2);
+      }
+      @media (max-width: 640px) {
+        .legend {
+          grid-template-columns: 1fr;
+          gap: 2px;
+        }
+        .legend dd {
+          margin-bottom: 10px;
+        }
+      }
       .dot {
         display: inline-block;
         width: 10px;
@@ -274,11 +297,43 @@
             <tbody></tbody>
           </table>
         </div>
+      </section>
+
+      <section class="card">
+        <h2>What the labels mean</h2>
         <p class="hint">
-          Our handler: a route of ours for that method and path. Proxied: a wildcard forwards it and
-          the service behind decides. Triaged: not answered on purpose, with a recorded reason. 501:
-          only the <code>/v1/*</code> catch-all. 404: no route.
+          An operation is one thing Studio or the CLI can ask the server to do, such as "list
+          backups": one method on one path.
         </p>
+        <dl class="legend" id="legend"></dl>
+        <dl class="legend">
+          <dt>Studio call site</dt>
+          <dd>
+            Where the dashboard's code makes this call. Empty means no screen uses it today, so
+            nothing visible depends on it.
+          </dd>
+          <dt>Upstream spec</dt>
+          <dd>Whether Supabase's own published API lists this operation.</dd>
+          <dt>Surface</dt>
+          <dd>
+            <code>/platform</code> is what the dashboard uses. <code>/v1</code> is the public
+            Management API that the CLI and other tools use. <code>/v2</code> is Supabase's newer
+            API, mostly Cloud features.
+          </dd>
+          <dt>Studio calls unanswered</dt>
+          <dd>
+            Calls a screen makes that get a 501 or 404 and have no written reason. This is the
+            number to keep at zero.
+          </dd>
+          <dt>Live probe</dt>
+          <dd>
+            Shown in a Note when the page was built against a running server. "Matches upstream":
+            the real answer has the fields Supabase's spec lists. "No field value came back": it
+            answered, but with an empty list, so there was nothing to compare. "Shape differs": a
+            field is missing or has the wrong type. "Not probed": the check needed something the
+            test project does not have, such as a bucket.
+          </dd>
+        </dl>
       </section>
 
       <section class="card">
@@ -347,6 +402,15 @@
         ['501', '501 catch-all', '--c501'],
         ['none', 'No route (404)', '--none'],
       ];
+      const MEANING = {
+        own: 'Works. This server has its own code for the request.',
+        proxy:
+          "Passed on. The server forwards the request unchanged to the project's own service (Storage, Auth, the database tools) and returns what it says. It works when that service supports the request.",
+        triaged:
+          'Left out on purpose. Someone looked at it and wrote down why it is not built, usually because it is a Supabase Cloud feature such as billing. The reason is in the Note column. The server answers "not found" or "not implemented".',
+        501: 'Recognised but not built. The path is part of the public Management API, so the server answers "not implemented" (501) instead of "not found". Nobody has reviewed it yet.',
+        none: 'Missing. Nothing answers, so the caller gets "not found" (404), and nobody has written down why. If a screen calls it, that screen breaks.',
+      };
       const LABEL = Object.fromEntries(ANSWERS.map(([k, label]) => [k, label]));
       const COLOR = Object.fromEntries(ANSWERS.map(([k, , c]) => [k, 'var(' + c + ')']));
       const OPEN = new Set(['501', 'none']);
@@ -363,6 +427,10 @@
         d.style.setProperty('--c', COLOR[answer]);
         return d;
       };
+      for (const [k, label] of ANSWERS)
+        document
+          .getElementById('legend')
+          .append(el('dt', {}, dot(k), label), el('dd', { textContent: MEANING[k] }));
 
       // Worst first: what Studio calls and nothing answers, then by answer, then path.
       const rank = (r) => (r.studio && OPEN.has(r.answer) ? 0 : 1);
