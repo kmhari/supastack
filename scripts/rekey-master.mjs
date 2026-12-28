@@ -108,6 +108,7 @@ const COLUMNS = [
   { table: 'replication_destinations', id: 'id', col: 'encrypted_secrets', nullable: true },
   { table: 'webhook_endpoints', id: 'id', col: 'encrypted_secrets', nullable: false },
   { table: 'auth_signing_keys', id: 'id', col: 'encrypted_private_jwk', nullable: true },
+  { table: 'project_api_keys', id: 'id', col: 'encrypted_key', nullable: false },
 ];
 
 // bytea columns that are NOT envelope-encrypted and must never be rekeyed.

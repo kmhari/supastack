@@ -116,6 +116,8 @@ export const ACTIONS = [
   // JWT signing keys (Studio Project Settings > JWT Keys)
   'signing_keys.read',
   'signing_keys.write',
+  // publishable/secret API keys (Studio Project Settings > API Keys)
+  'api_keys.write',
 ] as const;
 export type Action = (typeof ACTIONS)[number];
 
@@ -181,6 +183,8 @@ const DEVELOPER_EXTRA: Action[] = [
   'webhook.read',
   // same tier as auth_config.write, and as Studio's auth_signing_keys_write for developers
   'signing_keys.write',
+  // Studio's api_gateway_keys_write goes to developers too
+  'api_keys.write',
 ];
 
 const ADMIN_EXTRA: Action[] = [

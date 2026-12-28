@@ -5,6 +5,7 @@ import {
   composeUp,
   writeInstanceStack,
   type ComposeContext,
+  type ComposeTemplateInputs,
 } from '@supastack/docker-control';
 import { getApex, logger } from '@supastack/shared';
 import { Queue } from 'bullmq';
@@ -66,21 +67,10 @@ export async function handleProvision(payload: { ref: string }): Promise<void> {
     }
 
     // 2. Decrypt secrets
-    const secrets = decryptJson<{
-      jwtSecret: string;
-      anonKey: string;
-      serviceRoleKey: string;
-      postgresPassword: string;
-      dashboardPassword: string;
-      secretKeyBase: string;
-      vaultEncKey: string;
-      logflarePublicAccessToken: string;
-      logflarePrivateAccessToken: string;
-      pgMetaCryptoKey: string;
-      s3ProtocolAccessKeyId: string;
-      s3ProtocolAccessKeySecret: string;
-      minioRootPassword: string;
-    }>(row.encryptedSecrets, loadMasterKey());
+    const secrets = decryptJson<ComposeTemplateInputs['secrets']>(
+      row.encryptedSecrets,
+      loadMasterKey(),
+    );
 
     // SMTP password decrypt (if configured)
     let smtpPassword: string | undefined;

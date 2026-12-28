@@ -195,6 +195,13 @@ export interface SigningKeyWithMaterial extends SigningKeyState {
 export interface DataPlaneKeyInput {
   keys: readonly SigningKeyWithMaterial[];
   legacySecret: string;
+  /**
+   * Public JWK of the project's gateway key, which signed the internal JWTs
+   * the gateway swaps publishable and secret API keys for. Trusted for
+   * verification always, never a signer and never a signing key, so rotating
+   * signing keys leaves those API keys working.
+   */
+  gatewayJwk?: Jwk | null;
 }
 
 /**
@@ -257,6 +264,14 @@ export function buildDataPlaneKeys(input: DataPlaneKeyInput): {
     );
     verifyKeys.push(pub);
   }
+  if (input.gatewayJwk) {
+    const pub = toPublicJwk(input.gatewayJwk, String(input.gatewayJwk.kid), 'ES256');
+    if (!pub || input.gatewayJwk.kty !== 'EC' || !input.gatewayJwk.kid) {
+      throw new Error('signing keys: the gateway key is not an ES256 public key');
+    }
+    authKeys.push(pub);
+    verifyKeys.push(pub);
+  }
   return { authService: { keys: authKeys }, verification: { keys: verifyKeys } };
 }
 
@@ -270,12 +285,13 @@ export interface SigningKeyEnv {
 
 /**
  * The `.env` values for a key set: compact JSON, checked before it is returned.
- * A project whose only trusted key is the legacy secret gets empty strings,
- * which is exactly what a new project is provisioned with.
+ * A project with no gateway key whose only trusted key is the legacy secret
+ * gets empty strings, which is what such a project was provisioned with.
  */
 export function toSigningKeyEnv(input: DataPlaneKeyInput): SigningKeyEnv {
   const trusted = input.keys.filter((k) => k.status !== 'revoked');
-  if (trusted.length === 1 && trusted[0]!.legacy && trusted[0]!.status === 'in_use') {
+  const legacyOnly = trusted.length === 1 && trusted[0]!.legacy && trusted[0]!.status === 'in_use';
+  if (legacyOnly && !input.gatewayJwk) {
     return { JWT_KEYS: '', JWT_JWKS: '' };
   }
   const { authService, verification } = buildDataPlaneKeys(input);

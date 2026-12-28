@@ -5,7 +5,9 @@ import {
   QUEUES,
   type ReplicationJobData,
   type SigningKeysApplyJobData,
+  type ApiKeysApplyJobData,
 } from '@supastack/shared';
+import { handleApiKeysApply } from './jobs/api-keys-apply.js';
 import { handleCaddyReload } from './jobs/caddy-reload.js';
 import { handleProvision } from './jobs/provision.js';
 import { handleLifecycle, type LifecycleAction } from './jobs/lifecycle.js';
@@ -150,6 +152,11 @@ export function startWorkers(): WorkersHandle {
     new Worker(
       QUEUES.signingKeysApply,
       async (job) => handleSigningKeysApply(job.data as SigningKeysApplyJobData),
+      workerOpts(),
+    ),
+    new Worker(
+      QUEUES.apiKeysApply,
+      async (job) => handleApiKeysApply(job.data as ApiKeysApplyJobData),
       workerOpts(),
     ),
   ];

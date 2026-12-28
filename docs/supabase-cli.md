@@ -159,6 +159,8 @@ curl https://oxbqvjpyvbwqfeqhgipa.supastack.example.com/functions/v1/hello \
 
 The anon key comes from the dashboard's project **API Keys** page, or via `supabase projects api-keys --project-ref <ref>`.
 
+The list also holds a project's publishable and secret keys (`sb_publishable_…`, `sb_secret_…`; secret keys are masked unless `reveal=true`). Only projects created after these keys were added can have them (up to 20 per project); older projects keep their two legacy keys only, and the legacy keys cannot be turned off.
+
 JWT verification is on by default. To deploy a function that doesn't require auth, set `verify_jwt = false` in your function's metadata (the CLI exposes this; see upstream docs for the syntax).
 
 ---

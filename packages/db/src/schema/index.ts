@@ -15,3 +15,4 @@ export * from './observability.js';
 export * from './replication.js';
 export * from './webhooks.js';
 export * from './signing-keys.js';
+export * from './api-keys.js';

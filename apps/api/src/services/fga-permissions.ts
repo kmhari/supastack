@@ -144,13 +144,10 @@ export function fgaPermissionsForRole(role: Role): readonly string[] {
  * Write ids whose endpoints we do not serve, withheld from every role so
  * Studio disables the control instead of letting it call a 501. Each id gates
  * only the operations listed (packages/api-types/types/fga-requirements.ts
- * upstream), so nothing that works is switched off.
- *
- * api_gateway_keys_write: the four API-key writes (POST …/api-keys, PATCH and
- * DELETE …/api-keys/{id}, PUT …/api-keys/legacy). A project has its two
- * legacy keys and no others, so the API Keys page stays read-only.
+ * upstream), so nothing that works is switched off. Empty now: every write id
+ * has its endpoints.
  */
-const NOT_SERVED = new Set(['api_gateway_keys_write']);
+const NOT_SERVED = new Set<string>();
 
 /** Org-level writes rbac.ts keeps for administrator and owner (ADMIN_EXTRA). */
 const ORG_ADMIN_WRITES = new Set([

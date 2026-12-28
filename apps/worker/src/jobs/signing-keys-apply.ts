@@ -14,7 +14,6 @@
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { eq } from 'drizzle-orm';
-import { Redis } from 'ioredis';
 import { db, schema, settleSigningKeyChange } from '@supastack/db';
 import { decryptJson, loadMasterKey } from '@supastack/crypto';
 import {
@@ -34,6 +33,7 @@ import {
   type SigningKeyWithMaterial,
   type SigningKeysApplyJobData,
 } from '@supastack/shared';
+import { withProjectConfigLock } from '../config-lock.js';
 
 const INSTANCES_DIR = process.env.INSTANCES_DIR ?? '/var/supastack/instances';
 
@@ -48,10 +48,6 @@ export const APPLY_ORDER = ['rest', 'storage', 'realtime', 'auth'] as const;
 type Service = (typeof APPLY_ORDER)[number];
 
 const HEALTHY_TIMEOUT_MS = 60_000;
-/** The api's per-project config lock lives 60s; wait that long for it. */
-const LOCK_WAIT_MS = 60_000;
-/** Longer than a full apply plus its rollback (eight recreates). */
-const LOCK_TTL_SECONDS = 600;
 /** shortcut: rest has no healthcheck; a fixed pause after it runs, until the template gives it one. */
 const REST_SETTLE_MS = 3_000;
 
@@ -65,7 +61,6 @@ export interface ApplyDeps {
   kongReload(ref: string): Promise<void>;
 }
 
-let redis: Redis | null = null;
 const ctx = (ref: string): ComposeContext => ({
   projectName: `supastack-${ref}`,
   dir: path.join(INSTANCES_DIR, ref),
@@ -74,23 +69,8 @@ const envPath = (ref: string) => path.join(INSTANCES_DIR, ref, '.env');
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export const dockerApplyDeps: ApplyDeps = {
-  // Same key and token rule as the api's withProjectConfigLock, so an
-  // auth-config write and a key apply never rewrite the same .env together.
-  async withLock(ref, fn) {
-    redis ??= new Redis(process.env.REDIS_URL!, { maxRetriesPerRequest: null });
-    const key = `supastack:config-write-lock:${ref}`;
-    const token = `${process.pid}-${Date.now()}-${Math.random()}`;
-    const deadline = Date.now() + LOCK_WAIT_MS;
-    while ((await redis.set(key, token, 'EX', LOCK_TTL_SECONDS, 'NX')) !== 'OK') {
-      if (Date.now() > deadline) throw new Error('config lock busy');
-      await sleep(1_000);
-    }
-    try {
-      return await fn();
-    } finally {
-      if ((await redis.get(key)) === token) await redis.del(key).catch(() => {});
-    }
-  },
+  // so an auth-config write and a key apply never rewrite the same .env together
+  withLock: withProjectConfigLock,
   readEnv: (ref) => readFile(envPath(ref), 'utf8'),
   async writeEnv(ref, content) {
     const tmp = `${envPath(ref)}.tmp-${process.pid}`;
@@ -142,7 +122,10 @@ export async function handleSigningKeysApply(
 
   try {
     const masterKey = loadMasterKey();
-    const { jwtSecret } = decryptJson<{ jwtSecret: string }>(instance.encryptedSecrets, masterKey);
+    const { jwtSecret, gateway } = decryptJson<{ jwtSecret: string; gateway?: { publicJwk: Jwk } }>(
+      instance.encryptedSecrets,
+      masterKey,
+    );
     const keys: SigningKeyWithMaterial[] = rows
       .map((r) => ({ r, status: (r.pendingStatus ?? r.status) as SigningKeyStatus }))
       .filter(({ status }) => status !== 'revoked')
@@ -157,7 +140,12 @@ export async function handleSigningKeysApply(
           : null,
       }));
     // Checked before the file is touched: a malformed value stops GoTrue with the value in its log.
-    const env: SigningKeyEnv = toSigningKeyEnv({ keys, legacySecret: jwtSecret });
+    // The gateway key stays trusted through every rotation, so sb_ API keys keep working.
+    const env: SigningKeyEnv = toSigningKeyEnv({
+      keys,
+      legacySecret: jwtSecret,
+      gatewayJwk: gateway?.publicJwk,
+    });
     await deps.withLock(ref, () => applyEnv(ref, { ...env }, deps, log));
   } catch (err) {
     await settleSigningKeyChange(db(), ref, 'discard');

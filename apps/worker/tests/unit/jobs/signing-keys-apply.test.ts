@@ -15,6 +15,7 @@ const h = vi.hoisted(() => ({
   rows: [] as Record<string, unknown>[],
   settled: [] as string[],
   logged: [] as unknown[],
+  secrets: '',
 }));
 
 vi.mock('@supastack/db', () => ({
@@ -23,7 +24,7 @@ vi.mock('@supastack/db', () => ({
       from: () => ({
         where: (_p: unknown) =>
           fields
-            ? { limit: async () => [{ encryptedSecrets: Buffer.from('{"jwtSecret":"legacy-s"}') }] }
+            ? { limit: async () => [{ encryptedSecrets: Buffer.from(h.secrets) }] }
             : Promise.resolve(h.rows),
       }),
     }),
@@ -102,6 +103,7 @@ const APPLY = [...APPLY_ORDER.flatMap((s) => [`up:${s}`, `ready:${s}`]), 'kong']
 beforeEach(() => {
   h.settled = [];
   h.logged = [];
+  h.secrets = '{"jwtSecret":"legacy-s"}';
   h.rows = [
     {
       id: REF,
@@ -160,6 +162,20 @@ describe('handleSigningKeysApply — success', () => {
     await handleSigningKeysApply({ ref: REF }, f.deps);
     expect(f.env()).toBe(ENV0);
     expect(h.settled).toEqual(['commit']);
+  });
+
+  it('a project with a gateway key keeps it trusted, verify-only, through the rotation', async () => {
+    const gw = { kty: 'EC', crv: 'P-256', x: ec.x, y: ec.y, kid: 'gw', alg: 'ES256', use: 'sig' };
+    h.secrets = JSON.stringify({ jwtSecret: 'legacy-s', gateway: { publicJwk: gw } });
+    const f = fakeDeps();
+    await handleSigningKeysApply({ ref: REF }, f.deps);
+    const line = (name: string) => f.env().match(new RegExp(`^${name}=(.*)$`, 'm'))![1]!;
+    const keys = JSON.parse(line('JWT_KEYS'));
+    expect(keys.at(-1)).toEqual({ ...gw, key_ops: ['verify'] });
+    expect(keys.filter((k: { key_ops: string[] }) => k.key_ops.includes('sign'))).toEqual([
+      expect.objectContaining({ kid: 'k1' }),
+    ]);
+    expect(JSON.parse(line('JWT_JWKS')).keys.at(-1)).toEqual({ ...gw, key_ops: ['verify'] });
   });
 });
 

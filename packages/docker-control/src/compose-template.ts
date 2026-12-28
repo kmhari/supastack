@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import { INSTANCE_COMPOSE_FILE } from './dockerode.js';
 import { HONORED_SHORT_TO_FINAL } from './config-final-names.js';
 import { renderEnvFile, renderOperatorEnv } from './env-writer.js';
+import { toSigningKeyEnv, type Jwk } from '@supastack/shared';
 
 /**
  * Inputs accepted by the per-instance .env generator. Every value is typed
@@ -40,6 +41,12 @@ export interface ComposeTemplateInputs {
     s3ProtocolAccessKeyId: string;
     s3ProtocolAccessKeySecret: string;
     minioRootPassword: string;
+    /** Gateway key for publishable/secret API keys; absent on older projects. */
+    gateway?: {
+      publicJwk: Jwk;
+      anonKey: string;
+      serviceRoleKey: string;
+    };
   };
   config: {
     enableSignup: boolean;
@@ -104,6 +111,7 @@ export async function renderInstanceEnv(inputs: ComposeTemplateInputs): Promise<
     S3_PROTOCOL_ACCESS_KEY_ID: secrets.s3ProtocolAccessKeyId,
     S3_PROTOCOL_ACCESS_KEY_SECRET: secrets.s3ProtocolAccessKeySecret,
     MINIO_ROOT_PASSWORD: secrets.minioRootPassword,
+    ...gatewayEnv(ref, secrets),
   };
 
   // 3. Everything else: platform constants and operator-supplied values.
@@ -203,12 +211,10 @@ export async function renderInstanceEnv(inputs: ComposeTemplateInputs): Promise<
     GOOGLE_PROJECT_NUMBER: '',
 
     // Newer upstream additions (post-vendor refresh) — empty/sane defaults.
-    ANON_KEY_ASYMMETRIC: '',
-    SERVICE_ROLE_KEY_ASYMMETRIC: '',
+    // Empty on purpose: every publishable/secret key is a line under the
+    // gateway config's `### extra-…-keys` markers, written by the worker.
     SUPABASE_PUBLISHABLE_KEY: '',
     SUPABASE_SECRET_KEY: '',
-    JWT_JWKS: '',
-    JWT_KEYS: '',
     CERTBOT_EMAIL: '',
     GLOBAL_S3_BUCKET: 'local',
     MINIO_ROOT_USER: 'supabase',
@@ -416,6 +422,39 @@ export async function writeInstanceStack(inputs: ComposeTemplateInputs): Promise
 }
 
 // ─── helpers ────────────────────────────────────────────────────────────────
+
+/**
+ * The gateway's internal JWTs and the key sets that trust their key. With a
+ * gateway key the services verify it next to the legacy secret (which still
+ * signs); without one all four stay empty, as before.
+ */
+export function gatewayEnv(
+  ref: string,
+  secrets: Pick<ComposeTemplateInputs['secrets'], 'jwtSecret' | 'gateway'>,
+): Record<string, string> {
+  if (!secrets.gateway) {
+    return { ANON_KEY_ASYMMETRIC: '', SERVICE_ROLE_KEY_ASYMMETRIC: '', JWT_KEYS: '', JWT_JWKS: '' };
+  }
+  const keys = toSigningKeyEnv({
+    legacySecret: secrets.jwtSecret,
+    gatewayJwk: secrets.gateway.publicJwk,
+    keys: [
+      {
+        id: ref,
+        algorithm: 'HS256',
+        status: 'in_use',
+        legacy: true,
+        createdAt: new Date(0),
+        privateJwk: null,
+      },
+    ],
+  });
+  return {
+    ANON_KEY_ASYMMETRIC: secrets.gateway.anonKey,
+    SERVICE_ROLE_KEY_ASYMMETRIC: secrets.gateway.serviceRoleKey,
+    ...keys,
+  };
+}
 
 function parseEnvKeys(envExampleContent: string): Set<string> {
   const out = new Set<string>();

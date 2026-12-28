@@ -419,6 +419,70 @@ describe('toSigningKeyEnv', () => {
     expect(out.JWT_KEYS).not.toMatch(/\s/);
     expect(out.JWT_JWKS).not.toMatch(/\s/);
   });
+
+  describe('with a gateway key', () => {
+    const gw = { kty: 'EC', crv: 'P-256', x: ecB.x, y: ecB.y, kid: 'gw-kid', alg: 'ES256' };
+    const gwPub = pubEc(ecB, 'gw-kid');
+
+    it('legacy only: the oct key signs and the gateway key is appended verify-only', () => {
+      const out = toSigningKeyEnv({
+        legacySecret: SECRET,
+        gatewayJwk: gw,
+        keys: [{ ...legacy(), privateJwk: null }],
+      });
+      expect(JSON.parse(out.JWT_KEYS)).toEqual([
+        { kty: 'oct', k: octK, alg: 'HS256', key_ops: ['sign', 'verify'] },
+        gwPub,
+      ]);
+      expect(JSON.parse(out.JWT_JWKS)).toEqual({
+        keys: [{ kty: 'oct', k: octK, alg: 'HS256' }, gwPub],
+      });
+    });
+
+    it('stays verify-only behind a rotated ES256 signer', () => {
+      const out = toSigningKeyEnv({
+        legacySecret: SECRET,
+        gatewayJwk: gw,
+        keys: [
+          { ...legacy('previously_used'), privateJwk: null },
+          { ...key('a', 'in_use', 5), privateJwk: ecA },
+        ],
+      });
+      const keys = JSON.parse(out.JWT_KEYS) as Jwk[];
+      expect(keys.map((k) => [k.kid, k.key_ops])).toEqual([
+        ['a', ['sign', 'verify']],
+        [undefined, ['verify']],
+        ['gw-kid', ['verify']],
+      ]);
+      expect(keys.filter((k) => (k.key_ops as string[]).includes('sign'))).toHaveLength(1);
+      expect(JSON.parse(out.JWT_JWKS).keys.at(-1)).toEqual(gwPub);
+    });
+
+    it('is never a signer and never carries private material, even if given some', () => {
+      const out = toSigningKeyEnv({
+        legacySecret: SECRET,
+        gatewayJwk: { ...gw, d: ecB.d },
+        keys: [{ ...legacy(), privateJwk: null }],
+      });
+      expect(out.JWT_KEYS).not.toContain(ecB.d as string);
+      expect(out.JWT_JWKS).not.toContain(ecB.d as string);
+    });
+
+    it('refuses a gateway key that is not an EC key with a kid', () => {
+      for (const bad of [
+        { ...gw, kid: undefined },
+        { kty: 'oct', k: 'eA', kid: 'x' },
+      ]) {
+        expect(() =>
+          toSigningKeyEnv({
+            legacySecret: SECRET,
+            gatewayJwk: bad as Jwk,
+            keys: [{ ...legacy(), privateJwk: null }],
+          }),
+        ).toThrow(/gateway key/);
+      }
+    });
+  });
 });
 
 describe('assertSigningKeyEnv', () => {

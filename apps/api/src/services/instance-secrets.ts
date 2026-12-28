@@ -4,7 +4,9 @@ import {
   encryptJson,
   generatePassword,
   loadMasterKey,
+  mintGatewayKeys,
   signSupabaseJwt,
+  type GatewayKeys,
 } from '@supastack/crypto';
 
 /**
@@ -25,6 +27,12 @@ export interface InstanceSecrets {
   s3ProtocolAccessKeyId: string;
   s3ProtocolAccessKeySecret: string;
   minioRootPassword: string;
+  /**
+   * The gateway key (`mintGatewayKeys`): its public JWK and the two internal
+   * ES256 JWTs the gateway swaps publishable/secret API keys for. Absent on
+   * projects created before API keys; those cannot take them.
+   */
+  gateway?: GatewayKeys;
 }
 
 /**
@@ -89,6 +97,7 @@ export function generateInstanceSecrets(opts: {
     s3ProtocolAccessKeyId: randomBytes(16).toString('hex'),
     s3ProtocolAccessKeySecret: randomBytes(32).toString('hex'),
     minioRootPassword: randomBytes(16).toString('hex'),
+    gateway: mintGatewayKeys(API_KEY_EXPIRY_SEC),
   };
 }
 
