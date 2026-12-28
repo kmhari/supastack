@@ -15,13 +15,14 @@ personalized guides (pre-filled with your domain) at `https://<apex>/docs`.
 
 ## Operations
 
-| Doc                                            | What it covers                                                                                                 |
-| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| [pooler-resilience.md](./pooler-resilience.md) | Supavisor pooler drift classes, the daily reconciler, PG password drift recovery.                              |
-| [replication.md](./replication.md)             | Replication pipelines (Studio Database > Pipelines): how a pipeline runs, its limits, looking at one, cleanup. |
-| [vm-reset.md](./vm-reset.md)                   | Wiping a VM to a clean pre-setup state and re-running setup.                                                   |
-| [host-hardening.md](./host-hardening.md)       | Optional Ubuntu security/compliance tooling for the host (not installed by supastack).                         |
-| [api-token-expiry.md](./api-token-expiry.md)   | PAT lifetime model, the `Sunset` header, and the grace-window backfill runbook.                                |
+| Doc                                            | What it covers                                                                                                     |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| [pooler-resilience.md](./pooler-resilience.md) | Supavisor pooler drift classes, the daily reconciler, PG password drift recovery.                                  |
+| [replication.md](./replication.md)             | Replication pipelines (Studio Database > Pipelines): how a pipeline runs, its limits, looking at one, cleanup.     |
+| [vm-reset.md](./vm-reset.md)                   | Wiping a VM to a clean pre-setup state and re-running setup.                                                       |
+| [host-hardening.md](./host-hardening.md)       | Optional Ubuntu security/compliance tooling for the host (not installed by supastack).                             |
+| [api-token-expiry.md](./api-token-expiry.md)   | PAT lifetime model, the `Sunset` header, and the grace-window backfill runbook.                                    |
+| [dashboard-mfa.md](./dashboard-mfa.md)         | Two-factor sign-in for dashboard accounts: what the api enforces, recovery codes, resetting a locked-out operator. |
 
 ## Platform Studio
 

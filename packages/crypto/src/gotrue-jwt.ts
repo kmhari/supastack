@@ -31,6 +31,8 @@ export interface GotrueJwtClaims {
   exp: number;
   iat?: number;
   iss?: string;
+  /** Authenticator assurance level: `aal1` password only, `aal2` after a second factor. */
+  aal?: string;
   [k: string]: unknown;
 }
 

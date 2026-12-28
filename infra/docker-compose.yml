@@ -90,10 +90,13 @@ services:
       GOTRUE_JWT_ADMIN_ROLES: service_role
       # Invite-only — no open signup; first operator is created via the admin API in /setup.
       GOTRUE_DISABLE_SIGNUP: 'true'
-      # Email/password on; phone + social + MFA off (out of scope for 084).
+      # Email/password on; phone + social off. TOTP second factor is on by GoTrue's
+      # own defaults; recovery codes are opt-in. The api enforces the second
+      # factor (plugins/auth.ts): an aal1 session of an enrolled operator is refused.
       GOTRUE_EXTERNAL_EMAIL_ENABLED: 'true'
       GOTRUE_EXTERNAL_PHONE_ENABLED: 'false'
-      GOTRUE_MFA_ENABLED: 'false'
+      GOTRUE_MFA_RECOVERY_CODES_ENROLL_ENABLED: 'true'
+      GOTRUE_MFA_RECOVERY_CODES_VERIFY_ENABLED: 'true'
       # Feature 084 US6 — auto-confirm until SMTP is configured, then operators set
       # GOTRUE_MAILER_AUTOCONFIRM=false in infra/.env to require email confirmation.
       GOTRUE_MAILER_AUTOCONFIRM: ${GOTRUE_MAILER_AUTOCONFIRM:-true}

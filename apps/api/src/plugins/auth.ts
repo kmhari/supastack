@@ -17,6 +17,7 @@ import {
   PAT_SUNSET_WARN_DAYS,
   idleExpiryEnforced,
 } from '../services/api-tokens.js';
+import { hasVerifiedMfaFactor } from '../services/mfa-factors.js';
 import { isFirstPartyOnlySurface } from './surface.js';
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import fp from 'fastify-plugin';
@@ -197,6 +198,10 @@ export const authPlugin: FastifyPluginAsync = fp(async function authPlugin(app) 
     // 3. GoTrue access JWT (feature 084 — the dashboard human credential).
     try {
       const claims = verifyGotrueJwt(loadMasterKey(), raw);
+      // A password-only (aal1) session of an operator who has a second factor is
+      // half a sign-in: Studio sends it to the MFA challenge, and until it comes
+      // back as aal2 the api treats it as no credential at all.
+      if (claims.aal !== 'aal2' && (await hasVerifiedMfaFactor(claims.sub))) return;
       const u = await db()
         .select({ id: schema.users.id, email: schema.users.email })
         .from(schema.users)
@@ -206,7 +211,8 @@ export const authPlugin: FastifyPluginAsync = fp(async function authPlugin(app) 
         req.user = { id: u[0].id, email: u[0].email, role: await resolveRole(u[0].id) };
       }
     } catch {
-      // Invalid GoTrue JWT → no user set → 401 via requireAuth.
+      // Invalid GoTrue JWT, or the factor lookup failed → no user set → 401 via
+      // requireAuth (fails closed).
     }
   });
 
