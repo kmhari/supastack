@@ -145,16 +145,21 @@ if (SUPABASE_URL) {
   }
 }
 
+// The gateway swaps a publishable/secret apikey for an internal JWT and sends it
+// as `sb-api-key` (upstream's scheme). It stands in for the bearer when there is
+// none, or when the bearer is itself an sb_ key (supabase-js sends the apikey
+// there too); a user session JWT in Authorization still wins.
 function getAuthToken(req: Request) {
   const authHeader = req.headers.get('authorization')
-  if (!authHeader) {
+  const gatewayToken = req.headers.get('sb-api-key')
+  if (!authHeader && !gatewayToken) {
     throw new Error('Missing authorization header')
   }
-  const [bearer, token] = authHeader.split(' ')
-  if (bearer !== 'Bearer') {
-    throw new Error(`Auth header is not 'Bearer {token}'`)
-  }
-  return token
+  const [bearer, token] = (authHeader ?? '').split(' ')
+  const bearerToken = bearer === 'Bearer' && token ? token : null
+  if (bearerToken && !bearerToken.startsWith('sb_')) return bearerToken
+  if (gatewayToken) return gatewayToken
+  throw new Error(`Auth header is not 'Bearer {token}'`)
 }
 
 async function isValidLegacyJWT(jwt: string): Promise<boolean> {
@@ -287,7 +292,16 @@ Deno.serve(async (req: Request) => {
     if (maybeEszip) opts.maybeEszip = maybeEszip
     if (maybeEntrypoint) opts.maybeEntrypoint = maybeEntrypoint
     const worker = await EdgeRuntime.userWorkers.create(opts)
-    return await worker.fetch(req)
+    // The gateway's internal JWT is for this router only; user functions never see it.
+    if (!req.headers.has('sb-api-key')) return await worker.fetch(req)
+    const userReq = new Request(req)
+    userReq.headers.delete('sb-api-key')
+    // keeps streaming responses tied to the client, where the runtime has it
+    ;(EdgeRuntime as { applySupabaseTag?: (a: Request, b: Request) => void }).applySupabaseTag?.(
+      req,
+      userReq,
+    )
+    return await worker.fetch(userReq)
   } catch (e) {
     const error = { msg: e.toString() }
     return new Response(JSON.stringify(error), {

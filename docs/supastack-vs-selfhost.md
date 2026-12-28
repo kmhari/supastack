@@ -48,10 +48,14 @@ generator). Get it wrong and PostgREST/GoTrue reject everything with opaque
 the running services before marking the project `running`.
 
 Each project has the two legacy JWT keys (`anon`, `service_role`), and they
-are always on. The newer publishable/secret keys are not issued yet: the
-dashboard's API Keys page is read-only (its create and disable controls are
-disabled), and the Management API calls to create a key or switch the legacy
-keys off answer `501 not_implemented`.
+are always on. Publishable (`sb_publishable_…`) and secret (`sb_secret_…`)
+keys can be added and removed from the dashboard's API Keys page or the
+Management API, up to 20 per project; the project's gateway picks up a change
+in a few seconds without a restart, and a JWT signing-key rotation leaves
+these keys working. Limits: a secret key always acts as `service_role`; the
+legacy keys cannot be switched off (that call answers `400`); and projects
+created before this feature keep their two legacy keys only (key writes answer
+`400 not_supported_for_project`).
 
 ### 3. The actual Supabase Cloud dashboard experience
 

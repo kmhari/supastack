@@ -60,4 +60,18 @@ describe('per-project signing identity', () => {
     expect(new Set(secrets.map((s) => s.jwtSecret)).size).toBe(8);
     for (const s of secrets) expect(s.jwtSecret.length).toBeGreaterThanOrEqual(48);
   });
+
+  it('a new project gets its own gateway key: public half only, two ES256 JWTs', () => {
+    const a = generateInstanceSecrets({ ref: REF_A, jwtExpirySec: 3600 });
+    const b = generateInstanceSecrets({ ref: REF_B, jwtExpirySec: 3600 });
+    expect(a.gateway?.publicJwk).toMatchObject({ kty: 'EC', crv: 'P-256', alg: 'ES256' });
+    expect(a.gateway?.publicJwk).not.toHaveProperty('d');
+    expect(a.gateway?.publicJwk.kid).not.toBe(b.gateway?.publicJwk.kid);
+    const header = JSON.parse(
+      Buffer.from(a.gateway!.anonKey.split('.')[0]!, 'base64url').toString(),
+    );
+    expect(header).toMatchObject({ alg: 'ES256', kid: a.gateway?.publicJwk.kid });
+    // an ES256 token never verifies as an HS256 legacy key
+    expect(verifySupabaseJwt(a.gateway!.serviceRoleKey, a.jwtSecret)).toBeNull();
+  });
 });

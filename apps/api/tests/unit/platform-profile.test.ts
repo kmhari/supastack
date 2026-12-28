@@ -114,7 +114,7 @@ describe('GET /platform/profile/permissions/v2', () => {
     const app = await buildApp(true);
     const res = await app.inject({ method: 'GET', url: '/platform/profile/permissions/v2' });
     const [org] = (res.json() as Body).organizations;
-    expect(new Set(org!.permissions).size).toBe(102);
+    expect(new Set(org!.permissions).size).toBe(103);
     // What the api-keys, logs and SQL screens ask for.
     for (const id of ['api_gateway_keys_read', 'analytics_logs_read', 'database_write'])
       expect(org!.permissions).toContain(id);
@@ -149,11 +149,11 @@ describe('GET /platform/profile/permissions/v2', () => {
       expect(developer).toContain(id);
     expect(readOnly).not.toContain('auth_signing_keys_write');
     for (const id of ['members_write', 'billing_write']) expect(developer).not.toContain(id);
-    expect(administrator).toHaveLength(102);
+    expect(administrator).toHaveLength(103);
     await app.close();
   });
 
-  it('sad: no role gets the API-key write id — the API Keys page stays read-only', async () => {
+  it('API-key writes go to developer and up; sad: a read-only member only reads the page', async () => {
     memberships = [
       { orgId: 'orgaaaaaaaaaaaaaaaaa', role: 'owner' },
       { orgId: 'orgbbbbbbbbbbbbbbbbb', role: 'administrator' },
@@ -164,8 +164,9 @@ describe('GET /platform/profile/permissions/v2', () => {
     const res = await app.inject({ method: 'GET', url: '/platform/profile/permissions/v2' });
     const orgs = (res.json() as Body).organizations;
     expect(orgs).toHaveLength(4);
-    for (const { permissions } of orgs) {
-      expect(permissions).not.toContain('api_gateway_keys_write');
+    for (const [i, { permissions }] of orgs.entries()) {
+      // memberships order: owner, administrator, developer, read_only
+      expect(permissions.includes('api_gateway_keys_write')).toBe(i < 3);
       // The pages and their GETs still need the read ids.
       expect(permissions).toContain('auth_signing_keys_read');
       expect(permissions).toContain('api_gateway_keys_read');

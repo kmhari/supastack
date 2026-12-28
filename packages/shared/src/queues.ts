@@ -34,6 +34,8 @@ export const QUEUES = {
   webhookDelivery: 'supastack.webhook-delivery',
   // JWT signing keys — give a project's services its stored key set
   signingKeysApply: 'supastack.signing-keys-apply',
+  // publishable/secret API keys — write a project's gateway key list and reload it
+  apiKeysApply: 'supastack.api-keys-apply',
 } as const;
 
 export type QueueKey = keyof typeof QUEUES;

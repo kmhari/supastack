@@ -114,7 +114,7 @@ vi.mock('../../src/services/per-instance-pg.js', () => ({
   },
 }));
 
-// DB mock for api-keys tests
+// project-store mock
 const projH = vi.hoisted(() => ({
   row: null as unknown,
   reject: null as Error | null,
@@ -132,7 +132,6 @@ vi.mock('../../src/services/mgmt-api-mapping.js', () => ({
 }));
 
 const { platformMiscRoutes } = await import('../../src/routes/platform-misc.js');
-const { apiKeysRoutes } = await import('../../src/routes/management/api-keys.js');
 
 const REF = 'abcdefghijklmnopqrst';
 
@@ -204,23 +203,6 @@ async function buildApp(authed = true): Promise<FastifyInstance> {
   });
 
   await app.register(platformMiscRoutes);
-  return app;
-}
-
-// Api-keys app: registers the v1 management routes directly
-async function buildApiKeysApp(authed = true): Promise<FastifyInstance> {
-  const app = Fastify();
-  app.decorate('requireAuth', () => {
-    if (!authed) throw Object.assign(new Error('unauthenticated'), { statusCode: 401 });
-    return { id: 'u1', email: 'op@x.dev', role: 'owner' as const };
-  });
-  app.decorate('authorize', () => {});
-  app.setErrorHandler((err, _req, reply) => {
-    const code = (err as { code?: string }).code;
-    const status = (err as { statusCode?: number }).statusCode ?? 500;
-    reply.status(status).send({ message: (err as Error).message, code: code ?? 'error' });
-  });
-  await app.register(apiKeysRoutes);
   return app;
 }
 
@@ -361,71 +343,4 @@ describe('PATCH /platform/projects/:ref/postgres-config', () => {
     await app.close();
   });
 });
-
-// ── US4: DELETE/PATCH /v1/projects/:ref/api-keys/:id ─────────────────────────
-
-describe('DELETE /v1/projects/:ref/api-keys/:id', () => {
-  it('valid project + any id → 404 not_found (no custom keys in self-hosted)', async () => {
-    projH.row = { ref: REF, encryptedSecrets: Buffer.alloc(0) };
-    const app = await buildApiKeysApp();
-    const res = await app.inject({
-      method: 'DELETE',
-      url: `/projects/${REF}/api-keys/some-id`,
-      headers: { authorization: 'Bearer tok' },
-    });
-    expect(res.statusCode).toBe(404);
-    const body = res.json() as { code: string };
-    expect(body.code).toBe('not_found');
-    await app.close();
-  });
-
-  it('unauthenticated → 401', async () => {
-    const app = await buildApiKeysApp(false);
-    const res = await app.inject({ method: 'DELETE', url: `/projects/${REF}/api-keys/some-id` });
-    expect(res.statusCode).toBe(401);
-    await app.close();
-  });
-
-  it('unknown project ref → 404 project not_found', async () => {
-    projH.row = null;
-    const app = await buildApiKeysApp();
-    const res = await app.inject({
-      method: 'DELETE',
-      url: `/projects/${REF}/api-keys/some-id`,
-      headers: { authorization: 'Bearer tok' },
-    });
-    expect(res.statusCode).toBe(404);
-    const body = res.json() as { message: string };
-    expect(body.message).toMatch(/Project not found/i);
-    await app.close();
-  });
-});
-
-describe('PATCH /v1/projects/:ref/api-keys/:id', () => {
-  it('valid project + any id → 404 not_found (no custom keys in self-hosted)', async () => {
-    projH.row = { ref: REF, encryptedSecrets: Buffer.alloc(0) };
-    const app = await buildApiKeysApp();
-    const res = await app.inject({
-      method: 'PATCH',
-      url: `/projects/${REF}/api-keys/some-id`,
-      payload: JSON.stringify({ name: 'New name' }),
-      headers: { 'content-type': 'application/json', authorization: 'Bearer tok' },
-    });
-    expect(res.statusCode).toBe(404);
-    const body = res.json() as { code: string };
-    expect(body.code).toBe('not_found');
-    await app.close();
-  });
-
-  it('unauthenticated → 401', async () => {
-    const app = await buildApiKeysApp(false);
-    const res = await app.inject({
-      method: 'PATCH',
-      url: `/projects/${REF}/api-keys/some-id`,
-      payload: '{}',
-      headers: { 'content-type': 'application/json' },
-    });
-    expect(res.statusCode).toBe(401);
-    await app.close();
-  });
-});
+// The /v1 api-keys routes are covered in api-keys.test.ts.

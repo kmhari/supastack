@@ -355,17 +355,6 @@ export async function buildApp(): Promise<FastifyInstance> {
     reply.send({ items: [] }),
   );
 
-  // Upstream's `LegacyApiKeysResponse`: whether the legacy anon/service_role
-  // keys are switched on. Ours always are; the keys themselves are served by
-  // /v1/projects/:ref/api-keys.
-  app.get<RefP>('/v1/projects/:ref/api-keys/legacy', async (req, reply) => {
-    const user = app.requireAuth(req);
-    const { getProjectByRef } = await import('./services/project-store.js');
-    const row = await getProjectByRef(user.id, req.params.ref);
-    if (!row) return reply.status(404).send({ error: 'Project not found' });
-    return reply.send({ enabled: true });
-  });
-
   app.get<RefP>('/v1/projects/:ref/upgrade/status', async (_req, reply) =>
     reply.send({ status: 'ready', databaseUpgradeStatus: null }),
   );

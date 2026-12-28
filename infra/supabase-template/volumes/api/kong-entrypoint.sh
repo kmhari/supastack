@@ -12,17 +12,26 @@
 #   3. If apikey matches publishable key -> set anon asymmetric JWT internal "API key"
 #   4. Fallback: pass apikey as-is (legacy HS256 JWT)
 
-if [ -n "$SUPABASE_SECRET_KEY" ] && [ -n "$SUPABASE_PUBLISHABLE_KEY" ]; then
-    # Opaque keys configured -> full translation expressions
-    export LUA_AUTH_EXPR="\$((headers.authorization ~= nil and headers.authorization:sub(1, 10) ~= 'Bearer sb_' and headers.authorization) or (headers.apikey == '$SUPABASE_SECRET_KEY' and 'Bearer $SERVICE_ROLE_KEY_ASYMMETRIC') or (headers.apikey == '$SUPABASE_PUBLISHABLE_KEY' and 'Bearer $ANON_KEY_ASYMMETRIC') or headers.apikey)"
+if [ -n "$SERVICE_ROLE_KEY_ASYMMETRIC" ] && [ -n "$ANON_KEY_ASYMMETRIC" ]; then
+    # supastack: any number of opaque keys. key-auth has already matched the
+    # apikey to a consumer (anon or service_role) and set X-Consumer-Username,
+    # so the expressions key off the consumer, not off each key value: adding a
+    # key is one more credential line in kong.yml. Only sb_ apikeys are
+    # translated; legacy JWT apikeys keep their pass-through behaviour.
+    export LUA_AUTH_EXPR="\$((headers.authorization ~= nil and headers.authorization:sub(1, 10) ~= 'Bearer sb_' and headers.authorization) or (headers.apikey ~= nil and headers.apikey:sub(1, 3) == 'sb_' and headers['x-consumer-username'] == 'service_role' and 'Bearer $SERVICE_ROLE_KEY_ASYMMETRIC') or (headers.apikey ~= nil and headers.apikey:sub(1, 3) == 'sb_' and headers['x-consumer-username'] == 'anon' and 'Bearer $ANON_KEY_ASYMMETRIC') or headers.apikey)"
 
     # Realtime WebSocket: reads from query_params.apikey (supabase-js sends apikey
     # via query string), outputs to x-api-key header which Realtime checks first.
-    export LUA_RT_WS_EXPR="\$((query_params.apikey == '$SUPABASE_SECRET_KEY' and '$SERVICE_ROLE_KEY_ASYMMETRIC') or (query_params.apikey == '$SUPABASE_PUBLISHABLE_KEY' and '$ANON_KEY_ASYMMETRIC') or query_params.apikey)"
+    export LUA_RT_WS_EXPR="\$((query_params.apikey ~= nil and query_params.apikey:sub(1, 3) == 'sb_' and headers['x-consumer-username'] == 'service_role' and '$SERVICE_ROLE_KEY_ASYMMETRIC') or (query_params.apikey ~= nil and query_params.apikey:sub(1, 3) == 'sb_' and headers['x-consumer-username'] == 'anon' and '$ANON_KEY_ASYMMETRIC') or query_params.apikey)"
+
+    # Functions: the internal JWT as a raw `sb-api-key` header (no Bearer),
+    # Authorization untouched; nil (stripped by the route) when nothing matches.
+    export LUA_FUNCTIONS_EXPR="\$((headers.apikey ~= nil and headers.apikey:sub(1, 3) == 'sb_' and headers['x-consumer-username'] == 'service_role' and '$SERVICE_ROLE_KEY_ASYMMETRIC') or (headers.apikey ~= nil and headers.apikey:sub(1, 3) == 'sb_' and headers['x-consumer-username'] == 'anon' and '$ANON_KEY_ASYMMETRIC') or nil)"
 else
     # Legacy API keys, not sb_ API keys -> pass apikey through unchanged
     export LUA_AUTH_EXPR="\$((headers.authorization ~= nil and headers.authorization:sub(1, 10) ~= 'Bearer sb_' and headers.authorization) or headers.apikey)"
     export LUA_RT_WS_EXPR="\$(query_params.apikey)"
+    export LUA_FUNCTIONS_EXPR="\$(nil)"
 fi
 
 # Substitute environment variables in the Kong declarative config.
@@ -46,4 +55,7 @@ awk '{
 # Remove empty key-auth credentials (unconfigured opaque keys)
 sed -i '/^[[:space:]]*- key:[[:space:]]*$/d' "$KONG_DECLARATIVE_CONFIG"
 
+# supastack: `kong-entrypoint.sh render` re-renders the config for a running
+# Kong (followed by `kong config parse` and `kong reload`) without starting it.
+[ "$1" = "render" ] && exit 0
 exec /entrypoint.sh kong docker-start

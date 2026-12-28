@@ -42,6 +42,7 @@ function registry(): Map<string, Queue> {
     [QUEUES.replication, new Queue(QUEUES.replication, o)],
     [QUEUES.webhookDelivery, new Queue(QUEUES.webhookDelivery, o)],
     [QUEUES.signingKeysApply, new Queue(QUEUES.signingKeysApply, o)],
+    [QUEUES.apiKeysApply, new Queue(QUEUES.apiKeysApply, o)],
   ]);
   return _registry;
 }

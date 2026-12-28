@@ -8,6 +8,7 @@ export * from './replication.js';
 export * from './log-settings.js';
 export * from './webhooks.js';
 export * from './signing-keys.js';
+export * from './api-keys.js';
 export * from './state-machine.js';
 export * as schemas from './schemas.js';
 export * from './mgmt-api-schemas.js';
