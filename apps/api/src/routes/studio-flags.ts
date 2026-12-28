@@ -43,7 +43,6 @@ const OFF_FLAGS = [
   'dashboardPreferences',
   'databaseLogsConfiguration',
   'defaultRegionRestrictedPool',
-  'defaultToLineCharts',
   'devToolbarDefaultOn',
   'disableAssistantPrompts',
   'disableLegacyJwtSecretRotation',
@@ -83,7 +82,6 @@ const OFF_FLAGS = [
   'orgsAllowedToUseV3AdvancedDeployment',
   'otelLegacyLogs',
   'otelReports',
-  'pipelineCreationWizard',
   'platformWebhooks',
   'previewMarketplaceListingsEnabled',
   'privateApps',
@@ -95,7 +93,6 @@ const OFF_FLAGS = [
   'showApiKeysLastUsed',
   'showDiskIOBurstBalanceChart',
   'showMemoryCommitmentChart',
-  'showMemoryCommitmentRiskZones',
   'showMultigresLogs',
   'showNoticeBanner',
   'showPostgresUpgradeLogs',
@@ -117,6 +114,11 @@ export const STUDIO_FLAGS: Readonly<Record<string, FlagValue>> = {
   ...Object.fromEntries(OFF_FLAGS.map((key) => [key, false])),
   // read with a string default; `none` is Studio's own "empty list" value
   warehouse: 'none',
+  // display only: no api call behind them
+  defaultToLineCharts: true,
+  showMemoryCommitmentRiskZones: true,
+  // offers the wizard under Feature previews; it calls the same replication routes
+  pipelineCreationWizard: true,
   // served by routes/platform-replication.ts
   etlEnableBigQueryPrivateAlpha: 'all',
   etlEnableClickHousePrivateAlpha: 'all',
