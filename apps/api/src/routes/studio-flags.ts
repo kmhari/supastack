@@ -79,7 +79,6 @@ const OFF_FLAGS = [
   'orgsAllowedToUseV3AdvancedDeployment',
   'otelLegacyLogs',
   'otelReports',
-  'platformWebhooks',
   'previewMarketplaceListingsEnabled',
   'privateApps',
   'privatelinkReadReplica',
@@ -118,6 +117,8 @@ export const STUDIO_FLAGS: Readonly<Record<string, FlagValue>> = {
   pipelineCreationWizard: true,
   // GoTrue serves it (GOTRUE_MFA_RECOVERY_CODES_* in infra/docker-compose.yml)
   enableAuthRecoveryCodes: true,
+  // served by routes/platform-webhooks.ts; users still opt in under Feature previews
+  platformWebhooks: true,
   // served by routes/v2-advisors.ts
   healthAdvisor: true,
   // served by routes/platform-log-settings.ts; users still opt in under Feature previews

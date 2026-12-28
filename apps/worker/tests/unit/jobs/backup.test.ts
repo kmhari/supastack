@@ -40,8 +40,11 @@ vi.mock('node:child_process', () => ({
   }),
 }));
 
+// webhook events the code under test emitted: [type, target]
+const webhookEvents = vi.hoisted(() => [] as unknown[][]);
 vi.mock('@supastack/db', () => {
   return {
+    emitWebhookEvent: (...args: unknown[]) => webhookEvents.push(args.slice(1)),
     db: () => ({
       select: (cols?: Record<string, unknown>) => {
         const isOrgStoreCfg = cols && Object.keys(cols).includes('configEncrypted');

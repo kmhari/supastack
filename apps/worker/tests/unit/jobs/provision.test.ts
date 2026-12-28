@@ -39,7 +39,10 @@ vi.mock('@supastack/docker-control', () => ({
   }),
 }));
 
+// webhook events the code under test emitted: [type, target]
+const webhookEvents = vi.hoisted(() => [] as unknown[][]);
 vi.mock('@supastack/db', () => ({
+  emitWebhookEvent: (...args: unknown[]) => webhookEvents.push(args.slice(1)),
   db: () => ({
     select: (cols?: Record<string, unknown>) => {
       const isOrg = cols && Object.keys(cols).includes('apex');

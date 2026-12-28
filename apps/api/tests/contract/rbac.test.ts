@@ -81,6 +81,8 @@ describe('RBAC matrix', () => {
         "administrator	token.create	ALLOW",
         "administrator	token.list	ALLOW",
         "administrator	token.revoke	ALLOW",
+        "administrator	webhook.read	ALLOW",
+        "administrator	webhook.write	ALLOW",
         "developer	admin.certs.read	DENY",
         "developer	admin.console.read	DENY",
         "developer	admin.queues.read	DENY",
@@ -136,6 +138,8 @@ describe('RBAC matrix', () => {
         "developer	token.create	ALLOW",
         "developer	token.list	ALLOW",
         "developer	token.revoke	ALLOW",
+        "developer	webhook.read	ALLOW",
+        "developer	webhook.write	DENY",
         "owner	admin.certs.read	ALLOW",
         "owner	admin.console.read	ALLOW",
         "owner	admin.queues.read	ALLOW",
@@ -191,6 +195,8 @@ describe('RBAC matrix', () => {
         "owner	token.create	ALLOW",
         "owner	token.list	ALLOW",
         "owner	token.revoke	ALLOW",
+        "owner	webhook.read	ALLOW",
+        "owner	webhook.write	ALLOW",
         "read_only	admin.certs.read	DENY",
         "read_only	admin.console.read	DENY",
         "read_only	admin.queues.read	DENY",
@@ -246,6 +252,8 @@ describe('RBAC matrix', () => {
         "read_only	token.create	ALLOW",
         "read_only	token.list	ALLOW",
         "read_only	token.revoke	ALLOW",
+        "read_only	webhook.read	DENY",
+        "read_only	webhook.write	DENY",
       ]
     `);
   });

@@ -1,4 +1,4 @@
-import { db, releasePortsForInstance, schema } from '@supastack/db';
+import { db, emitWebhookEvent, releasePortsForInstance, schema } from '@supastack/db';
 import {
   composeAllHealthy,
   composeDown,
@@ -60,24 +60,28 @@ export async function handleLifecycle(
     case 'pause':
       await composeStop(ctx);
       await setStatus(ref, 'paused');
+      await emitWebhookEvent(db(), 'v1.project.paused', { ref });
       log.info('paused');
       return;
     case 'resume':
       await composeStart(ctx);
       await waitHealthy(ctx, 60_000);
       await setStatus(ref, 'running');
+      await emitWebhookEvent(db(), 'v1.project.restored', { ref });
       log.info('resumed');
       return;
     case 'restart':
       await composeRestart(ctx);
       await waitHealthy(ctx, 60_000);
       await setStatus(ref, 'running');
+      await emitWebhookEvent(db(), 'v1.project.restarted', { ref });
       log.info('restarted');
       return;
     case 'restart-db':
       await composeRestartService(ctx, 'db');
       await waitHealthy(ctx, 60_000);
       await setStatus(ref, 'running');
+      await emitWebhookEvent(db(), 'v1.project.restarted', { ref });
       log.info('restarted-db');
       return;
     case 'log-settings': {
@@ -107,6 +111,8 @@ export async function handleLifecycle(
         log.warn({ err: (err as Error).message }, 'pooler tenant unregister failed; non-fatal');
       }
       await db().delete(schema.supabaseInstances).where(eq(schema.supabaseInstances.ref, ref));
+      // the project's own endpoints went with it; the organization's still hear about it
+      await emitWebhookEvent(db(), 'v1.project.removed', { orgId: row.orgId, ref });
       try {
         await fs.rm(ctx.dir, { recursive: true, force: true });
       } catch (err) {

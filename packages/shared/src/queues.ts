@@ -30,6 +30,8 @@ export const QUEUES = {
   observer: 'supastack.observer',
   // replication pipelines — start/stop/delete one etl-replicator container
   replication: 'supastack.replication',
+  // platform webhooks — repeating tick that sends pending deliveries
+  webhookDelivery: 'supastack.webhook-delivery',
 } as const;
 
 export type QueueKey = keyof typeof QUEUES;

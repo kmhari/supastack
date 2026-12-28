@@ -106,6 +106,7 @@ const COLUMNS = [
   { table: 'wildcard_certs', id: 'id', col: 'key_pem', nullable: true },
   { table: 'pg_edge_certs', id: 'id', col: 'key_pem', nullable: true },
   { table: 'replication_destinations', id: 'id', col: 'encrypted_secrets', nullable: true },
+  { table: 'webhook_endpoints', id: 'id', col: 'encrypted_secrets', nullable: false },
 ];
 
 // bytea columns that are NOT envelope-encrypted and must never be rekeyed.

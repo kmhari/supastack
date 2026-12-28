@@ -70,6 +70,8 @@ async function main(): Promise<void> {
       removeOnComplete: 1,
     },
   );
+  // platform webhooks — send pending deliveries
+  await queues.webhookDelivery.add('tick', {}, { repeat: { every: 5_000 }, removeOnComplete: 1 });
 
   logger.info({ queues: Object.keys(queues) }, 'worker started');
 

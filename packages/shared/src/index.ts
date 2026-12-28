@@ -6,6 +6,7 @@ export * from './errors.js';
 export * from './rbac.js';
 export * from './replication.js';
 export * from './log-settings.js';
+export * from './webhooks.js';
 export * from './state-machine.js';
 export * as schemas from './schemas.js';
 export * from './mgmt-api-schemas.js';
