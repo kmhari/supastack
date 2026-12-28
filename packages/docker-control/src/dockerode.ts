@@ -104,6 +104,29 @@ export async function waitContainerHealthy(name: string, timeoutMs: number = 500
   }
   throw new Error(`container ${name} did not become healthy within ${timeoutMs}ms`);
 }
+/**
+ * State of one container by name, or null when it does not exist. Read-only:
+ * the api uses it to report a replication pipeline's status.
+ */
+export async function containerState(name: string): Promise<{
+  status: string;
+  exitCode: number;
+  restartCount: number;
+  oomKilled: boolean;
+} | null> {
+  try {
+    const info = await docker.getContainer(name).inspect();
+    return {
+      status: info.State.Status,
+      exitCode: info.State.ExitCode,
+      restartCount: info.RestartCount,
+      oomKilled: info.State.OOMKilled,
+    };
+  } catch (err) {
+    if ((err as { statusCode?: number }).statusCode === 404) return null;
+    throw err;
+  }
+}
 export async function composeDown(
   ctx: ComposeContext,
   opts: { removeVolumes?: boolean } = {},

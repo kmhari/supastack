@@ -77,6 +77,11 @@ ENV NEXT_PUBLIC_IS_PLATFORM=true
 ENV NEXT_PUBLIC_API_URL=https://api.${APEX_PLACEHOLDER}
 ENV NEXT_PUBLIC_GOTRUE_URL=https://${APEX_PLACEHOLDER}/auth/v1
 ENV NEXT_PUBLIC_BASE_PATH=/dashboard
+# Feature flags: Studio's ConfigCat client fetches one static config from this
+# URL, which our api serves (apps/api/src/routes/studio-flags.ts). Without it the
+# flag store is empty and every flag reads false. csp.ts already allows the
+# NEXT_PUBLIC_API_URL origin in connect-src.
+ENV NEXT_PUBLIC_CONFIGCAT_PROXY_URL=https://api.${APEX_PLACEHOLDER}/configcat
 
 RUN NODE_OPTIONS=--max-old-space-size=4096 pnpm --filter studio run build
 
@@ -171,6 +176,7 @@ fi
 # Belt-and-braces: correct values for any genuine runtime process.env read.
 export NEXT_PUBLIC_API_URL="https://api.${SUPASTACK_APEX}"
 export NEXT_PUBLIC_GOTRUE_URL="https://${SUPASTACK_APEX}/auth/v1"
+export NEXT_PUBLIC_CONFIGCAT_PROXY_URL="https://api.${SUPASTACK_APEX}/configcat"
 export NEXT_PUBLIC_IS_PLATFORM=true
 export NEXT_PUBLIC_BASE_PATH=/dashboard
 

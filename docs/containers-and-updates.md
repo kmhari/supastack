@@ -123,6 +123,16 @@ the Nitro server. One image works for any domain → registry-publishable.
   a restart with a mismatched apex
 - Fronted by Caddy catch-all; serves `https://<apex>/dashboard`
 
+**Feature flags**: upstream Studio gates unreleased screens behind ConfigCat flags, and with no
+ConfigCat client every flag reads `false`. The image is built with
+`NEXT_PUBLIC_CONFIGCAT_PROXY_URL=https://api.<apex>/configcat`, so Studio's ConfigCat SDK fetches
+its one config file from our api instead
+(`GET /configcat/configuration-files/configcat-proxy/frontend-v2/config_v6.json`, public, no
+credentials). The flag values are the `STUDIO_FLAGS` table in
+`apps/api/src/routes/studio-flags.ts`: a flag not listed there stays `false`. Turn one on only
+when the api serves what the screen behind it calls. Studio polls every 7 minutes, so a changed
+value needs a new api image and then a page reload.
+
 **Update procedure (Studio version bump)**
 
 ```sh

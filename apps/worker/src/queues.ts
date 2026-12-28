@@ -1,6 +1,6 @@
 import { Queue, Worker, type QueueOptions, type WorkerOptions } from 'bullmq';
 import { Redis } from 'ioredis';
-import { logger, QUEUES } from '@supastack/shared';
+import { logger, QUEUES, type ReplicationJobData } from '@supastack/shared';
 import { handleCaddyReload } from './jobs/caddy-reload.js';
 import { handleProvision } from './jobs/provision.js';
 import { handleLifecycle } from './jobs/lifecycle.js';
@@ -14,6 +14,7 @@ import { handleCleanupOauthCodes } from './jobs/cleanup-oauth-codes.js';
 import { handleCleanupOauthRefresh } from './jobs/cleanup-oauth-refresh.js';
 import { handleRestore, handleRestoreGc } from './jobs/restore.js';
 import { handleObserver } from './jobs/observer.js';
+import { handleReplication } from './jobs/replication.js';
 
 const REDIS_URL = process.env.REDIS_URL!;
 
@@ -130,6 +131,12 @@ export function startWorkers(): WorkersHandle {
       workerOpts(),
     ),
     new Worker(QUEUES.observer, async () => handleObserver(), workerOpts()),
+    // one at a time: a stop must not overtake the start queued before it
+    new Worker(
+      QUEUES.replication,
+      async (job) => handleReplication(job.data as ReplicationJobData),
+      workerOpts(),
+    ),
   ];
   for (const w of workers) {
     w.on('failed', (job, err) => {

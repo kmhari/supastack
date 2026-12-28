@@ -103,6 +103,9 @@ export const ACTIONS = [
   'admin.resources.read',
   'admin.queues.read',
   'admin.certs.read',
+  // replication pipelines (Studio Database > Pipelines)
+  'replication.read',
+  'replication.write',
 ] as const;
 export type Action = (typeof ACTIONS)[number];
 
@@ -133,6 +136,7 @@ const READ_ONLY: Action[] = [
   // feature 115 — any authenticated member may read a pending OAuth authorization
   // (the auth_id is a capability token).
   'oauth.consent.read',
+  'replication.read',
 ];
 
 const DEVELOPER_EXTRA: Action[] = [
@@ -156,6 +160,8 @@ const DEVELOPER_EXTRA: Action[] = [
   'pooler.reregister',
   'pooler.reconciler.run',
   'audit.read',
+  // a pipeline copies table data out of the project, same tier as database.write
+  'replication.write',
 ];
 
 const ADMIN_EXTRA: Action[] = [

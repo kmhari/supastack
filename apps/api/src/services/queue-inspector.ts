@@ -39,6 +39,7 @@ function registry(): Map<string, Queue> {
     [QUEUES.restoreGc, new Queue(QUEUES.restoreGc, o)],
     [QUEUES.certCheck, new Queue(QUEUES.certCheck, o)],
     [QUEUES.observer, new Queue(QUEUES.observer, o)],
+    [QUEUES.replication, new Queue(QUEUES.replication, o)],
   ]);
   return _registry;
 }

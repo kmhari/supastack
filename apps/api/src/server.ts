@@ -21,6 +21,7 @@ import { caddyInternalRoutes } from './routes/caddy-internal.js';
 import { cliLoginRoutes } from './routes/cli-login.js';
 import { connectCliRoutes } from './routes/connect-cli.js';
 import { healthRoutes } from './routes/health.js';
+import { studioFlagsRoutes } from './routes/studio-flags.js';
 import { probeProjectHealth, DEFAULT_HEALTH_SERVICES } from './services/project-health-service.js';
 import { getProjectServices } from './services/service-versions-service.js';
 import { instancesRoutes } from './routes/instances.js';
@@ -58,6 +59,7 @@ import { pgEdgeCertInternalRoutes } from './routes/pg-edge-cert-internal.js';
 import { platformCliLoginRoutes } from './routes/platform-cli-login.js';
 import { platformProxyRoutes } from './routes/platform-proxy.js';
 import { platformMiscRoutes } from './routes/platform-misc.js';
+import { platformReplicationRoutes } from './routes/platform-replication.js';
 import { poolerInternalRoutes } from './routes/pooler-internal.js';
 import { poolerReconcilerRunRoutes } from './routes/pooler-reconciler-run.js';
 import { poolerReregisterRoutes } from './routes/pooler-reregister.js';
@@ -238,6 +240,7 @@ export async function buildApp(): Promise<FastifyInstance> {
 
   // Routes — public under /api/v1, internal endpoints at root
   await app.register(healthRoutes, { prefix: '/api/v1' });
+  await app.register(studioFlagsRoutes);
   await app.register(setupRoutes, { prefix: '/api/v1' });
   await app.register(authRoutes, { prefix: '/api/v1' });
   await app.register(orgRoutes, { prefix: '/api/v1' });
@@ -267,6 +270,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   // already dual-mounted at root; misc was only at /api/v1). Disjoint paths from
   // platformProxyRoutes, so co-registering at root is safe.
   await app.register(platformMiscRoutes); // /platform/* misc at root (base=root, US1)
+  await app.register(platformReplicationRoutes); // /platform/replication/*
   // Feature 086 T012 — the `/api/v1`-prefixed platform mounts were removed after the
   // base=root cutover; the Studio reaches platform routes at the apex `/platform/*`.
   // Studio Next.js API routes that the Supastack API stubs at the root level
