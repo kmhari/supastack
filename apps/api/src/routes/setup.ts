@@ -88,10 +88,10 @@ export const setupRoutes: FastifyPluginAsync = async (app) => {
 
       await tx
         .insert(schema.setupState)
-        .values({ id: 1, completedAt: sql`now()` })
+        .values({ id: 1, completedAt: sql`now()`, installationOrgId: orgId })
         .onConflictDoUpdate({
           target: schema.setupState.id,
-          set: { completedAt: sql`now()` },
+          set: { completedAt: sql`now()`, installationOrgId: orgId },
         });
 
       await tx.insert(schema.auditLog).values({

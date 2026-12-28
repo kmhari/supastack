@@ -62,18 +62,9 @@ export const setupApi = {
 // Feature 084 — login/logout moved to GoTrue (/auth/v1/{token,logout}); these
 // two helpers are retained only because `auth-context` still references them.
 // `me` resolves via the api and is used by the setup wizard's auth gate.
-// The api returns the operator's global role (highest across their orgs).
+// `role` is the operator's highest role across their orgs (display only);
+// `installationAdmin` says whether they own or administer the installation's org.
 export type DashboardRole = 'owner' | 'administrator' | 'developer' | 'read_only';
-
-/**
- * Installation-admin gate for /admin (feature 116). The api returns the
- * operator's global role (owner/administrator/developer/read_only) — NOT the
- * legacy 'admin'/'member' pair the guard originally checked, which silently
- * locked out every real operator. Only owner/administrator may see the console.
- */
-export function isInstallationAdmin(role: string | null | undefined): boolean {
-  return role === 'owner' || role === 'administrator';
-}
 
 export const authApi = {
   // Login goes straight to GoTrue (feature 084 deleted the api's /auth/login;
@@ -102,7 +93,10 @@ export const authApi = {
     }
     return Promise.resolve();
   },
-  me: () => unwrap<{ userId: string; email: string; role: DashboardRole }>(client.get('/auth/me')),
+  me: () =>
+    unwrap<{ userId: string; email: string; role: DashboardRole; installationAdmin: boolean }>(
+      client.get('/auth/me'),
+    ),
 };
 
 // ─── apex domain + TLS status (setup wizard step 2) ─────────────────────────

@@ -7,9 +7,10 @@
  *
  * Spec: 014-mcp-http-oauth — FR-029..032, contracts/storage-buckets-endpoint.md.
  */
-import type { FastifyPluginAsync } from 'fastify';
+import type { FastifyInstance, FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { eq } from 'drizzle-orm';
 import { db, schema } from '@supastack/db';
+import type { Action } from '@supastack/shared';
 
 import { ManagementApiError } from '../../plugins/mgmt-api-errors.js';
 import {
@@ -54,14 +55,23 @@ async function requireRunning(ref: string): Promise<void> {
   }
 }
 
+/** The caller's role in the project's org must allow `action`; a non-member gets 404. */
+async function authorizeProject(
+  app: FastifyInstance,
+  req: FastifyRequest,
+  ref: string,
+  action: Action,
+): Promise<void> {
+  const user = app.requireAuth(req);
+  const proj = await getProjectByRef(user.id, ref);
+  if (!proj) throw new ManagementApiError(404, 'Project not found', 'not_found', { ref });
+  await app.authorizeOrg(req, action, proj.orgId);
+}
+
 export const storageBucketsRoutes: FastifyPluginAsync = async (app) => {
   app.get<{ Params: { ref: string } }>('/projects/:ref/storage/buckets', async (req, _reply) => {
     const ref = req.params.ref;
-    const user = app.requireAuth(req);
-    app.authorize(req, 'instance.read');
-
-    const proj = await getProjectByRef(user.id, ref);
-    if (!proj) throw new ManagementApiError(404, 'Project not found', 'not_found', { ref });
+    await authorizeProject(app, req, ref, 'instance.read');
     await requireRunning(ref);
     try {
       return await listBuckets(ref);
@@ -74,8 +84,7 @@ export const storageBucketsRoutes: FastifyPluginAsync = async (app) => {
     '/projects/:ref/storage/buckets',
     async (req, reply) => {
       const ref = req.params.ref;
-      app.requireAuth(req);
-      app.authorize(req, 'instance.read');
+      await authorizeProject(app, req, ref, 'instance.update');
       await requireRunning(ref);
       try {
         const result = await createBucket(ref, req.body ?? {});
@@ -90,8 +99,7 @@ export const storageBucketsRoutes: FastifyPluginAsync = async (app) => {
     '/projects/:ref/storage/buckets/:id',
     async (req, _reply) => {
       const { ref, id } = req.params;
-      app.requireAuth(req);
-      app.authorize(req, 'instance.read');
+      await authorizeProject(app, req, ref, 'instance.read');
       await requireRunning(ref);
       try {
         return await getBucket(ref, id);
@@ -105,8 +113,7 @@ export const storageBucketsRoutes: FastifyPluginAsync = async (app) => {
     '/projects/:ref/storage/buckets/:id',
     async (req, reply) => {
       const { ref, id } = req.params;
-      app.requireAuth(req);
-      app.authorize(req, 'instance.read');
+      await authorizeProject(app, req, ref, 'instance.update');
       await requireRunning(ref);
       try {
         const result = await updateBucket(ref, id, req.body ?? {});
@@ -121,8 +128,7 @@ export const storageBucketsRoutes: FastifyPluginAsync = async (app) => {
     '/projects/:ref/storage/buckets/:id',
     async (req, reply) => {
       const { ref, id } = req.params;
-      app.requireAuth(req);
-      app.authorize(req, 'instance.read');
+      await authorizeProject(app, req, ref, 'instance.update');
       await requireRunning(ref);
       try {
         // Storage requires bucket to be empty before deletion.

@@ -19,12 +19,15 @@ export const poolerReregisterRoutes: FastifyPluginAsync = async (app) => {
   app.post<{ Params: { ref: string } }>(
     '/api/v1/pooler/tenants/:ref/re-register',
     async (req, reply) => {
-      app.authorize(req, 'pooler.reregister');
       const user = app.requireAuth(req);
       const ref = req.params.ref;
 
       const [inst] = await db()
-        .select({ ref: schema.supabaseInstances.ref, status: schema.supabaseInstances.status })
+        .select({
+          ref: schema.supabaseInstances.ref,
+          status: schema.supabaseInstances.status,
+          orgId: schema.supabaseInstances.orgId,
+        })
         .from(schema.supabaseInstances)
         .where(eq(schema.supabaseInstances.ref, ref))
         .limit(1);
@@ -33,6 +36,7 @@ export const poolerReregisterRoutes: FastifyPluginAsync = async (app) => {
           error: { code: 'not_found', message: 'Project not found', details: { ref } },
         });
       }
+      await app.authorizeOrg(req, 'pooler.reregister', inst.orgId);
       if (inst.status !== 'running' && inst.status !== 'failed') {
         return reply.status(409).send({
           error: {

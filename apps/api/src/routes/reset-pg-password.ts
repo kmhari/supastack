@@ -20,6 +20,7 @@ import {
   PerInstanceDbUnreachableError,
 } from '../services/pg-password-reset.js';
 import { enqueueReconcilerJob } from '../services/pooler-reconciler-client.js';
+import { authorizeInstanceOrg } from '../services/project-store.js';
 
 const POLL_INTERVAL_MS = 200;
 const POLL_TIMEOUT_MS = 5000;
@@ -28,9 +29,9 @@ export const resetPgPasswordRoutes: FastifyPluginAsync = async (app) => {
   app.post<{ Params: { ref: string } }>(
     '/api/v1/instances/:ref/reset-pg-password',
     async (req, reply) => {
-      app.authorize(req, 'instance.pg-password.reset');
       const user = app.requireAuth(req);
       const ref = req.params.ref;
+      await authorizeInstanceOrg(app, req, 'instance.pg-password.reset', ref);
 
       // Audit log entry emitted BEFORE the destructive action per FR-019.
       // (Audit service write is best-effort; failure here doesn't block reset.)

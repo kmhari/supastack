@@ -39,11 +39,10 @@ export const backupsMgmtRoutes: FastifyPluginAsync = async (app) => {
   // GET /v1/projects/:ref/database/backups
   app.get<{ Params: { ref: string } }>('/projects/:ref/database/backups', async (req, reply) => {
     const user = app.requireAuth(req);
-    app.authorize(req, 'backup.list');
-
     const proj = await getProjectByRef(user.id, req.params.ref);
     if (!proj)
       throw new ManagementApiError(404, 'Project not found', 'not_found', { ref: req.params.ref });
+    await app.authorizeOrg(req, 'backup.list', proj.orgId);
     if (proj.status === 'provisioning' || proj.status === 'deleting') {
       throw new ManagementApiError(409, 'Project not running', 'project_not_running', {
         ref: req.params.ref,
@@ -140,13 +139,12 @@ export const backupsMgmtRoutes: FastifyPluginAsync = async (app) => {
     '/projects/:ref/database/backups/restore-status',
     async (req, reply) => {
       const user = app.requireAuth(req);
-      app.authorize(req, 'backup.list');
-
       const proj = await getProjectByRef(user.id, req.params.ref);
       if (!proj)
         throw new ManagementApiError(404, 'Project not found', 'not_found', {
           ref: req.params.ref,
         });
+      await app.authorizeOrg(req, 'backup.list', proj.orgId);
 
       const result = await getRestoreStatus(req.params.ref);
       return reply.send(result);

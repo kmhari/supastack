@@ -14,9 +14,9 @@ import { getPostgresConfig, putPostgresConfig } from '../../services/postgres-co
 export const postgresConfigRoutes: FastifyPluginAsync = async (app) => {
   app.get<{ Params: { ref: string } }>('/projects/:ref/config/database/postgres', async (req) => {
     const user = app.requireAuth(req);
-    app.authorize(req, 'database_config.read');
     const inst = await getProjectByRef(user.id, req.params.ref);
     if (!inst) throw new ManagementApiError(404, 'Project not found', 'not_found', {});
+    await app.authorizeOrg(req, 'database_config.read', inst.orgId);
     return getPostgresConfig(req.params.ref);
   });
 

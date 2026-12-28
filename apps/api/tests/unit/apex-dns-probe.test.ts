@@ -28,7 +28,8 @@ import { apexRoutes, wildcardProbeName } from '../../src/routes/apex.js';
 
 async function buildApp() {
   const app = Fastify();
-  app.decorate('authorize', () => {});
+  app.decorate('requireAuth', () => ({ id: 'u1', email: 'op@x.dev', role: 'read_only' as const }));
+  app.decorate('authorizeInstallation', async () => 'owner' as const);
   await app.register(apexRoutes);
   return app;
 }

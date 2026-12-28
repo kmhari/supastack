@@ -35,7 +35,6 @@ export const logsRoutes: FastifyPluginAsync = async (app) => {
     async (req, _reply) => {
       const ref = req.params.ref;
       const user = app.requireAuth(req);
-      app.authorize(req, 'audit.read');
 
       const parsed = QuerySchema.safeParse(req.query);
       if (!parsed.success) {
@@ -49,6 +48,7 @@ export const logsRoutes: FastifyPluginAsync = async (app) => {
 
       const proj = await getProjectByRef(user.id, ref);
       if (!proj) throw new ManagementApiError(404, 'Project not found', 'not_found', { ref });
+      await app.authorizeOrg(req, 'audit.read', proj.orgId);
 
       try {
         const rows = await queryLogs(ref, {

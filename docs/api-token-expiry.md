@@ -72,6 +72,6 @@ choose when tokens start aging, after your users have been told.
 
 ## Auditing what's outstanding
 
-`GET /admin/credentials` (admin-console read role) lists every token with its
+`GET /admin/credentials` (installation admins — see [access-control.md](./access-control.md)) lists every token with its
 source, owner, last-used time, `expires_at`, and status (`active` / `expired` /
 `revoked`). It never returns the token secret — only the display prefix.

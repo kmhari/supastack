@@ -1,6 +1,7 @@
 /**
  * Feature 116 — admin ops console read-only endpoints (/api/v1/admin/*).
- * Installation-wide, admin-only (owner/administrator) via app.authorize. The api
+ * Installation-wide: owners/administrators of the installation's own org only
+ * (app.authorizeInstallation). The api
  * is a pure reader: DB tables + Redis (BullMQ) + the existing per-instance log
  * proxy + delegation to platform endpoints. No docker/host access here (that is
  * the worker observer's job). Every handler degrades to an empty shape on a
@@ -27,7 +28,7 @@ function daysLeft(notAfter: Date | null): number | null {
 export const adminRoutes: FastifyPluginAsync = async (app) => {
   // ── US2: fleet ────────────────────────────────────────────────────────────
   app.get('/admin/fleet', async (req, reply) => {
-    app.authorize(req, 'admin.console.read');
+    await app.authorizeInstallation(req, 'admin.console.read');
     const apex = await apexOf();
     const rows = await db()
       .select({
@@ -57,7 +58,7 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
 
   // ── US2: per-project detail (delegates service health to the platform API) ──
   app.get<{ Params: { ref: string } }>('/admin/projects/:ref', async (req, reply) => {
-    app.authorize(req, 'admin.console.read');
+    await app.authorizeInstallation(req, 'admin.console.read');
     const { ref } = req.params;
     const [inst] = await db()
       .select({
@@ -98,7 +99,7 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
 
   // ── US2: control-plane system status ───────────────────────────────────────
   app.get('/admin/system', async (req, reply) => {
-    app.authorize(req, 'admin.console.read');
+    await app.authorizeInstallation(req, 'admin.console.read');
     const snaps = await db()
       .select()
       .from(schema.controlPlaneSnapshots)
@@ -126,7 +127,7 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
   app.get<{ Querystring: { source?: string; tail?: string } }>(
     '/admin/logs',
     async (req, reply) => {
-      app.authorize(req, 'admin.console.read');
+      await app.authorizeInstallation(req, 'admin.console.read');
       const source = req.query.source ?? '';
       const tail = Math.min(500, Number(req.query.tail ?? 200) || 200);
 
@@ -171,7 +172,7 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
 
   // ── US3: resources ─────────────────────────────────────────────────────────
   app.get('/admin/resources', async (req, reply) => {
-    app.authorize(req, 'admin.resources.read');
+    await app.authorizeInstallation(req, 'admin.resources.read');
     const [latest] = await db()
       .select({ capturedAt: schema.resourceSamples.capturedAt })
       .from(schema.resourceSamples)
@@ -217,7 +218,7 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
   app.get<{ Params: { ref: string }; Querystring: { window?: string } }>(
     '/admin/resources/:ref/trend',
     async (req, reply) => {
-      app.authorize(req, 'admin.resources.read');
+      await app.authorizeInstallation(req, 'admin.resources.read');
       const hours = req.query.window === '1h' ? 1 : req.query.window === '7d' ? 168 : 24;
       const since = new Date(Date.now() - hours * 3_600_000);
       const rows = await db()
@@ -241,7 +242,7 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
 
   // ── US4: queues ─────────────────────────────────────────────────────────────
   app.get('/admin/queues', async (req, reply) => {
-    app.authorize(req, 'admin.queues.read');
+    await app.authorizeInstallation(req, 'admin.queues.read');
     try {
       const queues = await inspectQueues(10);
       return reply.send({ queues });
@@ -252,7 +253,7 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
 
   // ── US5: certs / dns / backups ──────────────────────────────────────────────
   app.get('/admin/certs', async (req, reply) => {
-    app.authorize(req, 'admin.certs.read');
+    await app.authorizeInstallation(req, 'admin.certs.read');
     const apex = await apexOf();
     const [wc] = await db().select().from(schema.wildcardCerts).limit(1);
     const perProjectCerts = await db().select().from(schema.pgEdgeCerts);
@@ -306,7 +307,7 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
   // and expiry, so an operator can see what exists and what will age out. The
   // token secret is never stored or returned — only its display prefix.
   app.get('/admin/credentials', async (req, reply) => {
-    app.authorize(req, 'admin.console.read');
+    await app.authorizeInstallation(req, 'admin.console.read');
     const rows = await db()
       .select({
         id: schema.apiTokens.id,

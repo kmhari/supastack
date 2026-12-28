@@ -65,8 +65,10 @@ describe('backups (unit smoke)', () => {
   test('download-tokens module imports + signs', async () => {
     process.env.SESSION_SECRET = 'a'.repeat(64);
     const mod = await import('../../src/services/download-tokens.js');
-    const t = mod.signDownloadToken('test-id');
-    expect(mod.verifyDownloadToken(t, 'test-id')).toBe(true);
-    expect(mod.verifyDownloadToken(t, 'other-id')).toBe(false);
+    const t = mod.signDownloadToken('ref-a', 'test-id');
+    expect(mod.verifyDownloadToken(t, 'ref-a', 'test-id')).toBe(true);
+    expect(mod.verifyDownloadToken(t, 'ref-a', 'other-id')).toBe(false);
+    // bound to the project it was issued for
+    expect(mod.verifyDownloadToken(t, 'ref-b', 'test-id')).toBe(false);
   });
 });

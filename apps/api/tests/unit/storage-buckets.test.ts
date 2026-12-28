@@ -66,7 +66,7 @@ async function buildApp(
     if (!user) throw new AppError(401, 'unauthenticated', 'PAT required');
     return user;
   });
-  app.decorate('authorize', () => {}); // instance.read is allowed for members
+  app.decorate('authorizeOrg', async () => user!.role); // instance.read is allowed for members
   await app.register(
     async (mgmt) => {
       await mgmt.register(mgmtApiErrorsPlugin);

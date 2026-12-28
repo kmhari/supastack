@@ -15,7 +15,9 @@ const MAX_LIMIT = 200;
 
 export const auditRoutes: FastifyPluginAsync = async (app) => {
   app.get<{ Querystring: ListQuery }>('/audit', async (req, reply) => {
-    app.authorize(req, 'audit.read');
+    // The installation-wide log (every org's rows): installation admins only.
+    // Org members read their own org's log at /platform/organizations/:slug/audit.
+    await app.authorizeInstallation(req, 'audit.read');
     const q = req.query;
     const limit = Math.min(Number(q.limit ?? 50) || 50, MAX_LIMIT);
 

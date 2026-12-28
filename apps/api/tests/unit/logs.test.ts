@@ -46,8 +46,10 @@ async function buildApp(
     if (!user) throw new AppError(401, 'unauthenticated', 'PAT required');
     return user;
   });
-  app.decorate('authorize', () => {
+  // role in the project's org (the project's orgId comes from getProjectByRef)
+  app.decorate('authorizeOrg', async () => {
     if (opts.authorizeThrows) throw new AppError(403, 'forbidden', 'admin role required');
+    return user!.role;
   });
   await app.register(
     async (mgmt) => {

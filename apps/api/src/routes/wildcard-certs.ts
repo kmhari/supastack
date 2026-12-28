@@ -14,7 +14,7 @@ import { errors, getApex } from '@supastack/shared';
 export const wildcardCertRoutes: FastifyPluginAsync = async (app) => {
   // POST /wildcard-certs/initiate — start (or restart) a DNS-01 ACME order
   app.post('/wildcard-certs/initiate', async (req, reply) => {
-    app.authorize(req, 'org.update');
+    await app.authorizeInstallation(req, 'org.update');
     const user = app.requireAuth(req);
 
     const apex = getApex();
@@ -36,7 +36,7 @@ export const wildcardCertRoutes: FastifyPluginAsync = async (app) => {
 
   // POST /wildcard-certs/verify — check DNS then complete ACME challenge
   app.post('/wildcard-certs/verify', async (req, reply) => {
-    app.authorize(req, 'org.update');
+    await app.authorizeInstallation(req, 'org.update');
 
     const apex = getApex();
     if (!apex) throw errors.conflict('No apex domain configured');
@@ -64,7 +64,7 @@ export const wildcardCertRoutes: FastifyPluginAsync = async (app) => {
 
   // GET /wildcard-certs/status — live status for wizard polling and dashboard
   app.get('/wildcard-certs/status', async (req, reply) => {
-    app.authorize(req, 'org.read');
+    await app.authorizeInstallation(req, 'org.read');
 
     const apex = getApex();
     if (!apex) return reply.send({ cert: null });
@@ -114,7 +114,7 @@ export const wildcardCertRoutes: FastifyPluginAsync = async (app) => {
 
   // DELETE /wildcard-certs — disable wildcard and revert Caddy to on-demand TLS
   app.delete('/wildcard-certs', async (req, reply) => {
-    app.authorize(req, 'org.update');
+    await app.authorizeInstallation(req, 'org.update');
     const user = app.requireAuth(req);
 
     const apex = getApex();

@@ -13,18 +13,27 @@ function getSecret(): string {
  * dashboard can hand out a direct link that's safe to share for ~5 min but
  * can't be used forever or to access other backups.
  *
- * Token shape: `<backupId>.<exp>.<sigHex>` where sig = HMAC-SHA256(secret, "<backupId>.<exp>").
+ * Token shape: `<backupId>.<exp>.<sigHex>` where sig = HMAC-SHA256(secret, "<ref>/<backupId>.<exp>"),
+ * so a token only works on the project it was issued for.
  * Secret is read at call time so tests can vary it and reloads pick up changes.
  */
-export function signDownloadToken(backupId: string, ttlSec = DOWNLOAD_TOKEN_TTL_SEC): string {
+export function signDownloadToken(
+  ref: string,
+  backupId: string,
+  ttlSec = DOWNLOAD_TOKEN_TTL_SEC,
+): string {
   const secret = getSecret();
   const exp = Math.floor(Date.now() / 1000) + ttlSec;
   const payload = `${backupId}.${exp}`;
-  const sig = createHmac('sha256', secret).update(payload).digest('hex');
+  const sig = createHmac('sha256', secret).update(`${ref}/${payload}`).digest('hex');
   return `${payload}.${sig}`;
 }
 
-export function verifyDownloadToken(token: string, expectedBackupId: string): boolean {
+export function verifyDownloadToken(
+  token: string,
+  expectedRef: string,
+  expectedBackupId: string,
+): boolean {
   const secret = process.env.SESSION_SECRET;
   if (!secret) return false;
   const parts = token.split('.');
@@ -33,7 +42,9 @@ export function verifyDownloadToken(token: string, expectedBackupId: string): bo
   if (backupId !== expectedBackupId) return false;
   const exp = Number(expStr);
   if (!Number.isFinite(exp) || exp < Math.floor(Date.now() / 1000)) return false;
-  const expected = createHmac('sha256', secret).update(`${backupId}.${expStr}`).digest('hex');
+  const expected = createHmac('sha256', secret)
+    .update(`${expectedRef}/${backupId}.${expStr}`)
+    .digest('hex');
   // Constant-time compare
   const a = Buffer.from(sig, 'hex');
   const b = Buffer.from(expected, 'hex');

@@ -460,7 +460,8 @@ describe('GET /platform/database/:ref/backups/downloadable-backups', () => {
   it('backups exist → 200 {backups:[{id:1, status:"COMPLETED",...}]}', async () => {
     const startedAt = new Date('2026-06-07T02:00:00.000Z');
     const completedAt = new Date('2026-06-07T02:05:00.000Z');
-    h.dbQueue = [[{ seq: 1n, startedAt, completedAt, sizeBytes: 1048576n }]];
+    // first row: the project's org (for the caller's role there), then the backups
+    h.dbQueue = [[{ orgId: 'org-1' }], [{ seq: 1n, startedAt, completedAt, sizeBytes: 1048576n }]];
     const app = await buildApp();
     const res = await app.inject({
       method: 'GET',
@@ -480,7 +481,7 @@ describe('GET /platform/database/:ref/backups/downloadable-backups', () => {
   });
 
   it('no completed backups → status ok, empty backups', async () => {
-    h.dbQueue = [[]];
+    h.dbQueue = [[{ orgId: 'org-1' }], []];
     const app = await buildApp();
     const res = await app.inject({
       method: 'GET',
@@ -498,6 +499,22 @@ describe('GET /platform/database/:ref/backups/downloadable-backups', () => {
       url: `/platform/database/${REF}/backups/downloadable-backups`,
     });
     expect(res.statusCode).toBe(401);
+    await app.close();
+  });
+
+  it("sad: a caller outside the project's org → 403, no backup rows read", async () => {
+    h.orgDenied = true;
+    h.dbQueue = [
+      [{ orgId: 'org-1' }],
+      [{ seq: 1n, startedAt: new Date(), completedAt: null, sizeBytes: 1n }],
+    ];
+    const app = await buildApp();
+    const res = await app.inject({
+      method: 'GET',
+      url: `/platform/database/${REF}/backups/downloadable-backups`,
+    });
+    expect(res.statusCode).toBe(403);
+    expect(h.dbQueue).toHaveLength(1); // the backups query never ran
     await app.close();
   });
 });

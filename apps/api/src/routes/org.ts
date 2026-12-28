@@ -12,7 +12,7 @@ const INSTALLATION_ID = 1;
 
 export const orgRoutes: FastifyPluginAsync = async (app) => {
   app.get('/org', async (req, reply) => {
-    app.authorize(req, 'org.read');
+    await app.authorizeInstallation(req, 'org.read');
     const [row] = await db()
       .select({
         backupStoreKind: schema.installation.backupStoreKind,
@@ -31,7 +31,7 @@ export const orgRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.patch('/org', async (req, reply) => {
-    app.authorize(req, 'org.update');
+    await app.authorizeInstallation(req, 'org.update');
     const body = schemas.OrgPatchRequest.parse(req.body);
     const user = app.requireAuth(req);
     const [existing] = await db()
@@ -61,7 +61,7 @@ export const orgRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.put('/org/backup-store', async (req, reply) => {
-    app.authorize(req, 'org.backup-store.update');
+    await app.authorizeInstallation(req, 'org.backup-store.update');
     const user = app.requireAuth(req);
     const body = schemas.BackupStoreConfig.parse(req.body);
 

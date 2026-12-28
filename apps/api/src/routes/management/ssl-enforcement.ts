@@ -19,9 +19,9 @@ const SslEnforcementRequestSchema = z.object({
 export const sslEnforcementRoutes: FastifyPluginAsync = async (app) => {
   app.get<{ Params: { ref: string } }>('/projects/:ref/ssl-enforcement', async (req) => {
     const user = app.requireAuth(req);
-    app.authorize(req, 'database_config.read');
     const inst = await getProjectByRef(user.id, req.params.ref);
     if (!inst) throw new ManagementApiError(404, 'Project not found', 'not_found', {});
+    await app.authorizeOrg(req, 'database_config.read', inst.orgId);
     return getSslEnforcement(req.params.ref);
   });
 

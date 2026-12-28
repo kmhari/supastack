@@ -20,21 +20,26 @@ import { deleteSecrets, listSecrets, setSecrets } from '../services/secret-store
 
 const DeleteBodySchema = z.array(z.string());
 
+async function findInstance(ref: string): Promise<{ orgId: string } | undefined> {
+  const [inst] = await db()
+    .select({ orgId: schema.supabaseInstances.orgId })
+    .from(schema.supabaseInstances)
+    .where(eq(schema.supabaseInstances.ref, ref))
+    .limit(1);
+  return inst;
+}
+
 export const secretsDashboardRoutes: FastifyPluginAsync = async (app) => {
   app.get<{ Params: { ref: string } }>('/api/v1/projects/:ref/secrets', async (req, reply) => {
-    app.authorize(req, 'instance.secrets.read');
     app.requireAuth(req);
 
-    const [inst] = await db()
-      .select({ ref: schema.supabaseInstances.ref })
-      .from(schema.supabaseInstances)
-      .where(eq(schema.supabaseInstances.ref, req.params.ref))
-      .limit(1);
+    const inst = await findInstance(req.params.ref);
     if (!inst) {
       return reply.status(404).send({
         error: { code: 'instance_not_found', message: `Instance ${req.params.ref} not found.` },
       });
     }
+    await app.authorizeOrg(req, 'instance.secrets.read', inst.orgId);
 
     try {
       const rows = await listSecrets(req.params.ref);
@@ -45,19 +50,15 @@ export const secretsDashboardRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.post<{ Params: { ref: string } }>('/api/v1/projects/:ref/secrets', async (req, reply) => {
-    app.authorize(req, 'instance.secrets.write');
     const user = app.requireAuth(req);
 
-    const [inst] = await db()
-      .select({ ref: schema.supabaseInstances.ref })
-      .from(schema.supabaseInstances)
-      .where(eq(schema.supabaseInstances.ref, req.params.ref))
-      .limit(1);
+    const inst = await findInstance(req.params.ref);
     if (!inst) {
       return reply.status(404).send({
         error: { code: 'instance_not_found', message: `Instance ${req.params.ref} not found.` },
       });
     }
+    await app.authorizeOrg(req, 'instance.secrets.write', inst.orgId);
 
     const parsed = SecretSetBodySchema.safeParse(req.body);
     if (!parsed.success) {
@@ -88,19 +89,15 @@ export const secretsDashboardRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.delete<{ Params: { ref: string } }>('/api/v1/projects/:ref/secrets', async (req, reply) => {
-    app.authorize(req, 'instance.secrets.write');
     const user = app.requireAuth(req);
 
-    const [inst] = await db()
-      .select({ ref: schema.supabaseInstances.ref })
-      .from(schema.supabaseInstances)
-      .where(eq(schema.supabaseInstances.ref, req.params.ref))
-      .limit(1);
+    const inst = await findInstance(req.params.ref);
     if (!inst) {
       return reply.status(404).send({
         error: { code: 'instance_not_found', message: `Instance ${req.params.ref} not found.` },
       });
     }
+    await app.authorizeOrg(req, 'instance.secrets.write', inst.orgId);
 
     const parsed = DeleteBodySchema.safeParse(req.body);
     if (!parsed.success) {

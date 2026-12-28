@@ -11,7 +11,7 @@ import { enqueueReconcilerJob, findInFlightRun } from '../services/pooler-reconc
 
 export const poolerReconcilerRunRoutes: FastifyPluginAsync = async (app) => {
   app.post('/api/v1/pooler/reconciler/run', async (req, reply) => {
-    app.authorize(req, 'pooler.reconciler.run');
+    await app.authorizeInstallation(req, 'pooler.reconciler.run');
     const user = app.requireAuth(req);
 
     // Pre-check: 409 if a run is already in flight (the worker's INSERT also

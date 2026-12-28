@@ -16,7 +16,6 @@ export const vaultEnableRoutes: FastifyPluginAsync = async (app) => {
   app.post<{ Params: { ref: string } }>(
     '/api/v1/projects/:ref/vault/enable',
     async (req, reply) => {
-      app.authorize(req, 'instance.vault.enable');
       app.requireAuth(req);
 
       const { ref } = req.params;
@@ -25,6 +24,7 @@ export const vaultEnableRoutes: FastifyPluginAsync = async (app) => {
         .select({
           ref: schema.supabaseInstances.ref,
           status: schema.supabaseInstances.status,
+          orgId: schema.supabaseInstances.orgId,
         })
         .from(schema.supabaseInstances)
         .where(eq(schema.supabaseInstances.ref, ref))
@@ -35,6 +35,7 @@ export const vaultEnableRoutes: FastifyPluginAsync = async (app) => {
           error: { code: 'instance_not_found', message: `Instance ${ref} not found.` },
         });
       }
+      await app.authorizeOrg(req, 'instance.vault.enable', inst.orgId);
 
       if (inst.status === 'paused' || inst.status === 'stopped' || inst.status === 'deleting') {
         return reply.status(409).send({

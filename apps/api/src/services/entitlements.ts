@@ -47,7 +47,7 @@ const BOOLEAN_KEYS = [
   'auth.password_hibp',
   'backup.restore_to_new_project',
   'backup.schedule',
-  'project_scoped_roles',
+  // no 'project_scoped_roles': roles are org-wide here, so Studio hides the project picker
   'security.member_roles',
   'project_pausing',
   'project_cloning',

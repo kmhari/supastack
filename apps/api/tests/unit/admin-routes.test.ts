@@ -54,12 +54,15 @@ const { adminRoutes } = await import('../../src/routes/admin.js');
 async function buildApp(opts: { admin: boolean }): Promise<FastifyInstance> {
   const app = Fastify();
   app.decorate('requireAuth', () => ({ id: 'u1', email: 'op@x.com', role: 'owner' as const }));
-  app.decorate('authorize', () => {
+  // The console is gated on the installation's own org (rbac plugin); its
+  // owner/administrator rule is tested in installation-access.test.ts.
+  app.decorate('authorizeInstallation', async () => {
     if (!opts.admin) {
       const e = new Error('Forbidden') as Error & { statusCode: number };
       e.statusCode = 403;
       throw e;
     }
+    return 'owner' as const;
   });
   await app.register(adminRoutes, { prefix: '/api/v1' });
   return app;

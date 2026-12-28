@@ -7,10 +7,20 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
+import { can, type Action, type Role } from '@supastack/shared';
 
 vi.mock('../../src/services/project-store.js', () => ({
   getProjectByRef: vi.fn(),
   getPlaintextConfig: vi.fn(),
+  // the caller's role in the project's org decides; this harness has one org
+  authorizeInstanceOrg: async (
+    app: { requireAuth: (r: unknown) => unknown; authorizeOrg: (...a: unknown[]) => unknown },
+    req: unknown,
+    action: string,
+  ) => {
+    app.requireAuth(req);
+    return app.authorizeOrg(req, action, 'org-1');
+  },
 }));
 vi.mock('../../src/services/runtime-config-store.js', () => ({
   getConfig: vi.fn(),
@@ -59,7 +69,8 @@ vi.mock('../../src/services/api-tokens.js', () => ({
   mintApiToken: async () => ({ raw: `sbp_${'a'.repeat(40)}`, id: 'tok', prefix: 'sbp_aaaa' }),
 }));
 
-async function buildApp(authed = true): Promise<FastifyInstance> {
+/** orgRole: the caller's role in the project's org; null = not a member of it. */
+async function buildApp(authed = true, orgRole: Role | null = 'owner'): Promise<FastifyInstance> {
   const app = Fastify();
   app.setErrorHandler((err, _req, reply) =>
     reply.status((err as { statusCode?: number }).statusCode ?? 500).send({ error: err.message }),
@@ -68,8 +79,12 @@ async function buildApp(authed = true): Promise<FastifyInstance> {
     if (!authed) throw Object.assign(new Error('unauthorized'), { statusCode: 401 });
     return { id: 'u1', email: 'op@x.dev', role: 'owner' as const };
   });
-  app.decorate('authorize', () => {});
-  app.decorate('authorizeOrg', async () => 'owner' as const);
+  app.decorate('authorizeOrg', async (_req: FastifyRequest, action: Action) => {
+    if (!orgRole || !can(orgRole, action)) {
+      throw Object.assign(new Error('forbidden'), { statusCode: 403 });
+    }
+    return orgRole;
+  });
   const { platformMiscRoutes } = await import('../../src/routes/platform-misc.js');
   await app.register(platformMiscRoutes);
   return app;
@@ -186,6 +201,43 @@ describe('US5 — bulk bucket ops (no-op)', () => {
     expect(res.statusCode).toBe(204);
     await app.close();
   });
+});
+
+describe("storage config checks the caller's role in the project's org", () => {
+  const reads: Array<[string, string]> = [
+    ['GET', `${base}/config`],
+    ['GET', `${base}/config/image-transformations`],
+    ['GET', `/platform/projects/${REF}/config/storage`],
+  ];
+  const writes: Array<[string, string]> = [
+    ['PATCH', `${base}/config`],
+    ['PATCH', `${base}/config/image-transformations`],
+    ['PATCH', `/platform/projects/${REF}/config/storage`],
+  ];
+  it.each(reads)('happy: a read-only member can %s %s', async (method, url) => {
+    const app = await buildApp(true, 'read_only');
+    expect((await app.inject({ method: method as 'GET', url })).statusCode).toBe(200);
+    await app.close();
+  });
+  it.each(writes)('happy: a developer can %s %s', async (method, url) => {
+    const app = await buildApp(true, 'developer');
+    expect((await app.inject({ method: method as 'GET', url, payload: {} })).statusCode).toBe(200);
+    await app.close();
+  });
+  it.each(writes)('sad: a read-only member gets 403 on %s %s', async (method, url) => {
+    const app = await buildApp(true, 'read_only');
+    expect((await app.inject({ method: method as 'GET', url, payload: {} })).statusCode).toBe(403);
+    await app.close();
+  });
+  it.each([...reads, ...writes])(
+    'sad: a member of another org gets 403 on %s %s',
+    async (method, url) => {
+      const app = await buildApp(true, null);
+      const res = await app.inject({ method: method as 'GET', url, payload: {} });
+      expect(res.statusCode).toBe(403);
+      await app.close();
+    },
+  );
 });
 
 describe('sad path — all 11 endpoints require auth (401)', () => {

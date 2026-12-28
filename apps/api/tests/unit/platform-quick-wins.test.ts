@@ -82,6 +82,17 @@ vi.mock('../../src/services/backups-mgmt-service.js', () => ({
   RestoreError: class RestoreError extends Error {},
 }));
 vi.mock('../../src/services/api-tokens.js', () => ({ mintApiToken: vi.fn() }));
+// The project-read check resolves to app.authorizeOrg (the caller's role in the project's org).
+vi.mock('../../src/services/project-store.js', () => ({
+  authorizeInstanceOrg: async (
+    app: { requireAuth: (r: unknown) => unknown; authorizeOrg: (...a: unknown[]) => unknown },
+    req: unknown,
+    action: string,
+  ) => {
+    app.requireAuth(req);
+    return app.authorizeOrg(req, action, 'org-1');
+  },
+}));
 vi.mock('../../src/services/org-store.js', () => ({ createOrganizationWithOwner: vi.fn() }));
 vi.mock('../../src/services/org-membership.js', () => ({
   hashInviteToken: vi.fn(),
@@ -113,14 +124,16 @@ vi.mock('../../src/services/storage-buckets-proxy.js', () => ({
 
 const { platformMiscRoutes } = await import('../../src/routes/platform-misc.js');
 
-async function buildApp(authed = true): Promise<FastifyInstance> {
+async function buildApp(authed = true, outsider = false): Promise<FastifyInstance> {
   const app = Fastify();
   app.decorate('requireAuth', () => {
     if (!authed) throw Object.assign(new Error('unauthenticated'), { statusCode: 401 });
     return { id: 'u1', email: 'op@x.dev', role: 'owner' as const };
   });
-  app.decorate('authorize', () => {});
-  app.decorate('authorizeOrg', async () => 'owner' as const);
+  app.decorate('authorizeOrg', async () => {
+    if (outsider) throw Object.assign(new Error('not a member'), { statusCode: 403 });
+    return 'owner' as const;
+  });
   // Minimal error handler so requireAuth throws surface as 401
   app.setErrorHandler((err, _req, reply) => {
     const status = (err as { statusCode?: number }).statusCode ?? 500;
@@ -221,6 +234,14 @@ describe('GET /platform/projects/:ref/daily-stats', () => {
     const app = await buildApp();
     const res = await app.inject({ method: 'GET', url: `/platform/projects/${REF}/daily-stats` });
     expect(res.statusCode).toBe(500);
+    await app.close();
+  });
+
+  it("sad: a caller outside the project's org → 403, no audit query", async () => {
+    h.executeReject = new Error('must not run');
+    const app = await buildApp(true, true);
+    const res = await app.inject({ method: 'GET', url: `/platform/projects/${REF}/daily-stats` });
+    expect(res.statusCode).toBe(403);
     await app.close();
   });
 });
