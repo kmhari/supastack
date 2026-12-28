@@ -18,6 +18,7 @@ vi.mock('drizzle-orm', () => ({
 const h = vi.hoisted(() => ({
   dbQueue: [] as unknown[][],
   dbReject: null as Error | null,
+  orgDenied: false,
 }));
 
 vi.mock('@supastack/db', () => {
@@ -72,6 +73,9 @@ vi.mock('@supastack/shared', () => ({
   ROLE_NAMES: { 1: 'owner', 2: 'administrator', 3: 'developer', 4: 'read_only' },
   roleFromId: (id: number) =>
     ({ 1: 'owner', 2: 'administrator', 3: 'developer', 4: 'read_only' })[id],
+  errors: {
+    notFound: (message: string) => Object.assign(new Error(message), { statusCode: 404 }),
+  },
 }));
 vi.mock('../../src/services/backups-mgmt-service.js', () => ({
   resolveBackupSeq: vi.fn(),
@@ -153,7 +157,10 @@ async function buildApp(authed = true): Promise<FastifyInstance> {
     return { id: 'u1', email: 'op@x.dev', role: 'owner' as const };
   });
   app.decorate('authorize', () => {});
-  app.decorate('authorizeOrg', async () => 'owner' as const);
+  app.decorate('authorizeOrg', async () => {
+    if (h.orgDenied) throw Object.assign(new Error('forbidden'), { statusCode: 403 });
+    return 'owner' as const;
+  });
   app.setErrorHandler((err, _req, reply) => {
     const status = (err as { statusCode?: number }).statusCode ?? 500;
     reply.status(status).send({ error: (err as Error).message });
@@ -194,6 +201,7 @@ async function buildApp(authed = true): Promise<FastifyInstance> {
 
 beforeEach(() => {
   h.dbQueue = [];
+  h.orgDenied = false;
   h.dbReject = null;
   pgH.queryRows = [];
   pgH.reject = null;
@@ -684,6 +692,33 @@ describe('POST /platform/projects/:ref/functions/secrets', () => {
 // ── US7: Lint Queries ─────────────────────────────────────────────────────────
 
 describe('GET /platform/projects/:ref/run-lints', () => {
+  // the project lookup that the organization check does first
+  beforeEach(() => void h.dbQueue.push([{ orgId: 'org-1' }]));
+
+  it('sad: a member of another organization cannot lint the project → 403, no SQL run', async () => {
+    h.orgDenied = true;
+    pgH.queryRows = [{ schemaname: 'public', tablename: 'secret_table' }];
+    const app = await buildApp();
+    const res = await app.inject({ method: 'GET', url: `/platform/projects/${REF}/run-lints` });
+    expect(res.statusCode).toBe(403);
+    expect(res.body).not.toContain('secret_table');
+    h.dbQueue.push([{ orgId: 'org-1' }]);
+    const named = await app.inject({
+      method: 'GET',
+      url: `/platform/projects/${REF}/run-lints/no_rls`,
+    });
+    expect(named.statusCode).toBe(403);
+    await app.close();
+  });
+
+  it('sad: an unknown project → 404', async () => {
+    h.dbQueue.length = 0;
+    const app = await buildApp();
+    const res = await app.inject({ method: 'GET', url: `/platform/projects/${REF}/run-lints` });
+    expect(res.statusCode).toBe(404);
+    await app.close();
+  });
+
   it('running project with no_rls findings → returns lint array', async () => {
     pgH.queryRows = [{ schemaname: 'public', tablename: 'my_table' }];
     const app = await buildApp();
@@ -731,6 +766,8 @@ describe('GET /platform/projects/:ref/run-lints', () => {
 });
 
 describe('GET /platform/projects/:ref/run-lints/:name', () => {
+  beforeEach(() => void h.dbQueue.push([{ orgId: 'org-1' }]));
+
   it('happy path → filtered results for named check', async () => {
     pgH.queryRows = [{ schemaname: 'public', tablename: 'items' }];
     const app = await buildApp();

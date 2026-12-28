@@ -91,7 +91,9 @@ export async function queryLogs(ref: string, opts: QueryLogsOptions): Promise<Lo
   // kong.yml — see docs/changes/014 for the one-time provisioning step
   // required for existing projects.
   const sql = opts.sql ?? buildDefaultSql(opts);
-  const url = `http://host.docker.internal:${inst.portKong}/analytics/v1/api/endpoints/query/logs.all?sql=${encodeURIComponent(sql)}`;
+  // The endpoint's own SQL filters `where t.project = @project` and self-hosted
+  // rows are tagged `default`: without the binding every query returns no rows.
+  const url = `http://host.docker.internal:${inst.portKong}/analytics/v1/api/endpoints/query/logs.all?project=default&sql=${encodeURIComponent(sql)}`;
 
   let res: Response;
   try {

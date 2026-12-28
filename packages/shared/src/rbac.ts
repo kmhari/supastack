@@ -106,6 +106,10 @@ export const ACTIONS = [
   // replication pipelines (Studio Database > Pipelines)
   'replication.read',
   'replication.write',
+  // log volume control + health advisor
+  'log_config.read',
+  'log_config.write',
+  'advisors.run',
 ] as const;
 export type Action = (typeof ACTIONS)[number];
 
@@ -137,6 +141,8 @@ const READ_ONLY: Action[] = [
   // (the auth_id is a capability token).
   'oauth.consent.read',
   'replication.read',
+  'log_config.read',
+  'advisors.run',
 ];
 
 const DEVELOPER_EXTRA: Action[] = [
@@ -162,6 +168,7 @@ const DEVELOPER_EXTRA: Action[] = [
   'audit.read',
   // a pipeline copies table data out of the project, same tier as database.write
   'replication.write',
+  'log_config.write',
 ];
 
 const ADMIN_EXTRA: Action[] = [

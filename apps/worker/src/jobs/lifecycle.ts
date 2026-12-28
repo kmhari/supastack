@@ -8,6 +8,7 @@ import {
   composeStart,
   composeStop,
   composeUp,
+  setVectorLogVolume,
   type ComposeContext,
 } from '@supastack/docker-control';
 import { logger } from '@supastack/shared';
@@ -19,7 +20,14 @@ import { enqueueBackup } from './backup-enqueue.js';
 
 const INSTANCES_DIR = process.env.INSTANCES_DIR ?? '/var/supastack/instances';
 
-export type LifecycleAction = 'pause' | 'resume' | 'restart' | 'restart-db' | 'delete' | 'upgrade';
+export type LifecycleAction =
+  | 'pause'
+  | 'resume'
+  | 'restart'
+  | 'restart-db'
+  | 'delete'
+  | 'upgrade'
+  | 'log-settings';
 
 export interface UpgradeArgs {
   ref: string;
@@ -72,6 +80,17 @@ export async function handleLifecycle(
       await setStatus(ref, 'running');
       log.info('restarted-db');
       return;
+    case 'log-settings': {
+      // The column is the wanted state; make the instance's vector config match.
+      const file = path.join(ctx.dir, 'volumes/logs/vector.yml');
+      const current = await fs.readFile(file, 'utf8');
+      const next = setVectorLogVolume(current, row.logDebugMode);
+      if (next !== current) await fs.writeFile(file, next);
+      // vector reads its config at start only; a paused project picks it up on resume
+      if (next !== current && row.status === 'running') await composeRestartService(ctx, 'vector');
+      log.info({ mode: row.logDebugMode, changed: next !== current }, 'log settings applied');
+      return;
+    }
     case 'delete':
       await stopAllReplication(ref);
       await composeDown(ctx, { removeVolumes: true });

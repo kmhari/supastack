@@ -286,6 +286,42 @@ export function renderVectorConfig(content: string, ref: string): string {
   return out;
 }
 
+const ERRORS_ONLY_MARK = ' # supastack:errors-only';
+const DB_SEVERITY_ANCHOR =
+  '      .metadata.parsed.error_severity = upcase!(.metadata.parsed.error_severity)\n';
+const KONG_END_ANCHOR =
+  '  # Ignores non nginx errors since they are related with kong booting up\n  kong_err:';
+
+/**
+ * Log volume control on an instance's (already rendered) vector.yml. `errors_only`
+ * adds one marked VRL line to each of two transforms so vector drops Postgres
+ * lines below ERROR and gateway responses below 400 before they are stored;
+ * `all` removes those lines. Other services are left alone, as upstream does.
+ * Safe to apply any number of times. Throws if the file has lost an anchor: a
+ * silently unfiltered (or broken) config is worse than a failed job.
+ */
+export function setVectorLogVolume(content: string, mode: 'all' | 'errors_only'): string {
+  const out = content
+    .split('\n')
+    .filter((line) => !line.endsWith(ERRORS_ONLY_MARK))
+    .join('\n');
+  if (mode === 'all') return out;
+  for (const anchor of [DB_SEVERITY_ANCHOR, KONG_END_ANCHOR]) {
+    if (out.split(anchor).length !== 2) {
+      throw new Error(`setVectorLogVolume: expected anchor not found once: ${anchor.trim()}`);
+    }
+  }
+  return out
+    .replace(
+      DB_SEVERITY_ANCHOR,
+      `${DB_SEVERITY_ANCHOR}      if !includes(["ERROR", "FATAL", "PANIC"], .metadata.parsed.error_severity) { abort }${ERRORS_ONLY_MARK}\n`,
+    )
+    .replace(
+      KONG_END_ANCHOR,
+      `      if (to_int(.metadata.response.status_code) ?? 0) < 400 { abort }${ERRORS_ONLY_MARK}\n${KONG_END_ANCHOR}`,
+    );
+}
+
 /**
  * Seed `.env.operator` for a new project from the `.env` just rendered.
  *
