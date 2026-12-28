@@ -61,7 +61,6 @@ const OFF_FLAGS = [
   'enableScopedOAuthConsent',
   'enableScopedOAuthManage',
   'enableScopedOAuthPublish',
-  'enableTracesWaterfall',
   'enableV3DiskModification',
   'explorer',
   'freeTierGeneralRegionEnrollment',
@@ -121,6 +120,10 @@ export const STUDIO_FLAGS: Readonly<Record<string, FlagValue>> = {
   platformWebhooks: true,
   // served by routes/v2-advisors.ts
   healthAdvisor: true,
+  // served by routes/platform-telemetry.ts; users still opt in to the Trace tab under
+  // Feature previews. otelUnifiedLogs is Studio's default, stated because the tab needs it.
+  enableTracesWaterfall: true,
+  otelUnifiedLogs: true,
   // served by routes/platform-log-settings.ts; users still opt in under Feature previews
   enableLogVolumeControls: true,
   // served by routes/platform-replication.ts

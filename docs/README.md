@@ -25,6 +25,7 @@ personalized guides (pre-filled with your domain) at `https://<apex>/docs`.
 | [dashboard-mfa.md](./dashboard-mfa.md)                                 | Two-factor sign-in for dashboard accounts: what the api enforces, recovery codes, resetting a locked-out operator. |
 | [health-advisor-and-log-volume.md](./health-advisor-and-log-volume.md) | Advisors > Health checks and their thresholds; the errors-only log mode, how it is applied and its limits.         |
 | [webhooks.md](./webhooks.md)                                           | Platform webhooks: events that fire, the signed request, retries, URL rules, access.                               |
+| [traces.md](./traces.md)                                               | Logs page and Trace tab: the ClickHouse telemetry store, per-project isolation, setup, limits.                     |
 
 ## Platform Studio
 

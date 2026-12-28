@@ -263,6 +263,8 @@ ensure_env SUPAVISOR_SECRET_KEY_BASE "$(openssl rand -hex 32)"
 # Supavisor uses this string itself as the AES-256-GCM key: exactly 32 bytes.
 ensure_env SUPAVISOR_VAULT_ENC_KEY   "$(openssl rand -hex 16)"
 ensure_env REDIS_PASSWORD            "$(openssl rand -hex 32)"
+# Telemetry store (ClickHouse) admin password; per-project logins derive from it.
+ensure_env CLICKHOUSE_PASSWORD       "$(openssl rand -hex 32)"
 
 # GOTRUE_JWT_SECRET — derived from the MASTER_KEY now in .env.
 if ! grep -q '^GOTRUE_JWT_SECRET=' "$ENV_FILE" 2>/dev/null; then

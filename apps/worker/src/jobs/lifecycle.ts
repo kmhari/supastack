@@ -17,6 +17,7 @@ import { stopAllReplication } from './replication.js';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { enqueueBackup } from './backup-enqueue.js';
+import { dropTelemetryStore } from '../services/telemetry-store.js';
 
 const INSTANCES_DIR = process.env.INSTANCES_DIR ?? '/var/supastack/instances';
 
@@ -110,6 +111,9 @@ export async function handleLifecycle(
       } catch (err) {
         log.warn({ err: (err as Error).message }, 'pooler tenant unregister failed; non-fatal');
       }
+      await dropTelemetryStore(ref).catch((err: Error) =>
+        log.warn({ err: err.message }, 'telemetry store cleanup failed; non-fatal'),
+      );
       await db().delete(schema.supabaseInstances).where(eq(schema.supabaseInstances.ref, ref));
       // the project's own endpoints went with it; the organization's still hear about it
       await emitWebhookEvent(db(), 'v1.project.removed', { orgId: row.orgId, ref });

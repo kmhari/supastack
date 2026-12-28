@@ -1,0 +1,70 @@
+# Traces and the telemetry store
+
+Studio's **Logs** page (unified logs) and its **Trace** tab read from a ClickHouse
+instance that runs in the control plane. Each project gets its own database there.
+
+## What runs where
+
+| Piece                       | Where                                      | What it does                                                                                                                                                                                  |
+| --------------------------- | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `clickhouse` service        | control plane (`infra/docker-compose.yml`) | Stores logs and spans. No host port. Reached by the api and worker on `internal`, and by every project's `vector` on the shared `supastack-telemetry` network (alias `supastack-clickhouse`). |
+| Kong `opentelemetry` plugin | each project                               | Starts a trace per request, sends spans to `vector:4318`, returns the id in `x-trace-id`, and writes it as the last field of the access log.                                                  |
+| GoTrue tracing env          | each project                               | Joins the gateway's trace and sends its spans to `vector:4318`.                                                                                                                               |
+| `vector`                    | each project                               | Receives OTLP spans (`4317`/`4318`), shapes spans and every parsed log line into rows, and writes them to the project's database. Logflare still gets the same log lines as before.           |
+| api                         | control plane                              | `GET\|POST /platform/projects/:ref/analytics/endpoints/logs.all.otel` runs Studio's ClickHouse SQL; `GET /v2/projects/:ref/analytics/traces/:trace_id` returns one trace.                     |
+
+## Per-project isolation
+
+For project `<ref>` the worker creates, at provision time:
+
+- database `p_<ref>` with tables `logs` (kept 7 days) and `spans` (kept 3 days);
+- login `p_<ref>_w` — `INSERT` on that database only, used by the project's vector;
+- login `p_<ref>_r` — `SELECT` on that database only, under the `supastack_reader`
+  settings profile (`readonly = 2`, 15 s per query, 10 000 result rows, 500 MB).
+
+The api runs every dashboard query as `p_<ref>_r`, so SQL typed in Studio cannot read
+another project, write anything, or call out to other hosts. Both passwords are an
+HMAC of `CLICKHOUSE_PASSWORD` and the ref; nothing extra is stored. Deleting a project
+drops its database and both logins.
+
+## Setup
+
+- `install.sh` adds `CLICKHOUSE_PASSWORD` to `infra/.env` (re-run it on an existing
+  host to get the value; it never overwrites one).
+- `docker compose up -d` in `infra/` starts `clickhouse` and creates the
+  `supastack-telemetry` network. A project's stack will not start without that network.
+- If the store is down or `CLICKHOUSE_PASSWORD` is unset when a project is provisioned,
+  the project still starts, without the two sinks. The worker logs
+  `telemetry store not ready; project gets no traces`.
+
+## Using it
+
+1. In Studio open **Feature previews** and turn on **Request traces**.
+2. Open **Logs**, pick an API Gateway row, open the **Trace** tab.
+
+Flags served to Studio: `enableTracesWaterfall: true`, `otelUnifiedLogs: true`
+(`apps/api/src/routes/studio-flags.ts`).
+
+## Limits
+
+- **Projects created before this feature are not changed.** Their stack is a frozen
+  copy of the old template: no spans, and their Logs page answers
+  "Logs are not available for this project yet" (HTTP 503).
+- Only Kong and GoTrue send spans. PostgREST, Storage, Realtime and Edge Functions
+  appear in a trace only as the gateway's own spans.
+- Every request is traced (`KONG_TRACING_SAMPLING_RATE: "1.0"`) with all of Kong's
+  instrumentations, about 12 spans per request.
+- Rotating `CLICKHOUSE_PASSWORD` changes every derived password. Projects keep the
+  old writer password in `volumes/logs/vector.yml`, so writes stop until they are
+  re-provisioned.
+- Store size is not capped beyond the two retention periods.
+
+## Checks
+
+```sh
+# rows arriving for a project
+docker compose -f infra/docker-compose.yml exec clickhouse sh -c \
+  'clickhouse-client --password "$CLICKHOUSE_PASSWORD" -q "SELECT source, count() FROM p_<ref>.logs GROUP BY 1"'
+# vector's view of the sinks
+docker logs supastack-<ref>-vector-1 2>&1 | grep -i clickhouse
+```

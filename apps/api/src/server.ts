@@ -63,6 +63,7 @@ import { platformReplicationRoutes } from './routes/platform-replication.js';
 import { platformLogSettingsRoutes } from './routes/platform-log-settings.js';
 import { v2AdvisorsRoutes } from './routes/v2-advisors.js';
 import { platformWebhooksRoutes } from './routes/platform-webhooks.js';
+import { platformTelemetryRoutes } from './routes/platform-telemetry.js';
 import { poolerInternalRoutes } from './routes/pooler-internal.js';
 import { poolerReconcilerRunRoutes } from './routes/pooler-reconciler-run.js';
 import { poolerReregisterRoutes } from './routes/pooler-reregister.js';
@@ -277,6 +278,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(platformLogSettingsRoutes); // /platform/projects/:ref/analytics/log-settings
   await app.register(v2AdvisorsRoutes); // /v2/projects/:ref/advisors/run
   await app.register(platformWebhooksRoutes); // /v2/{projects,organizations}/:id/webhooks/*
+  await app.register(platformTelemetryRoutes); // logs.all.otel + /v2/projects/:ref/analytics/traces/:id
   // Feature 086 T012 — the `/api/v1`-prefixed platform mounts were removed after the
   // base=root cutover; the Studio reaches platform routes at the apex `/platform/*`.
   // Studio Next.js API routes that the Supastack API stubs at the root level

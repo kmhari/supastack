@@ -19,7 +19,8 @@ describe('Studio flag config', () => {
     expect(Object.keys(body.f).sort()).toEqual(Object.keys(STUDIO_FLAGS).sort());
     expect(body.f.etlEnableClickHousePrivateAlpha).toEqual({ t: 1, v: { s: 'all' } });
     expect(body.f.etlEnableSnowflakePrivateAlpha).toEqual({ t: 1, v: { s: '' } });
-    expect(body.f.enableTracesWaterfall).toEqual({ t: 0, v: { b: false } });
+    expect(body.f.enablePasskeyAuth).toEqual({ t: 0, v: { b: false } });
+    expect(body.f.enableTracesWaterfall).toEqual({ t: 0, v: { b: true } });
     expect(body.f.defaultToLineCharts).toEqual({ t: 0, v: { b: true } });
     await app.close();
   });

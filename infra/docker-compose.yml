@@ -10,8 +10,27 @@ name: supastack
 networks:
   internal:
     driver: bridge
+  # Shared with every project's vector container, and nothing else, so each can
+  # reach the telemetry store without the store having a host port.
+  telemetry:
+    name: supastack-telemetry
+
+configs:
+  # Keeps the store's own system logs off a small VM's disk.
+  clickhouse-supastack:
+    content: |
+      <clickhouse>
+        <trace_log remove="1"/>
+        <text_log remove="1"/>
+        <metric_log remove="1"/>
+        <asynchronous_metric_log remove="1"/>
+        <processors_profile_log remove="1"/>
+        <query_log><ttl>event_date + INTERVAL 3 DAY DELETE</ttl></query_log>
+        <part_log><ttl>event_date + INTERVAL 3 DAY DELETE</ttl></part_log>
+      </clickhouse>
 
 volumes:
+  clickhouse-data:
   pg-data:
   redis-data:
   caddy-data:
@@ -32,6 +51,33 @@ services:
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U supastack -d supastack']
       interval: 5s
+      timeout: 5s
+      retries: 12
+
+  # Telemetry store: each project's logs and trace spans, one database per
+  # project (docs/traces.md). No host port: the api and worker reach it on
+  # `internal`, the projects' vector containers on `telemetry`.
+  clickhouse:
+    image: clickhouse/clickhouse-server:25.8
+    restart: unless-stopped
+    environment:
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?CLICKHOUSE_PASSWORD required}
+      # the worker creates each project's database and logins with SQL
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: '1'
+    configs:
+      - source: clickhouse-supastack
+        target: /etc/clickhouse-server/config.d/supastack.xml
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+    ulimits:
+      nofile: { soft: 262144, hard: 262144 }
+    networks:
+      internal:
+      telemetry:
+        aliases: [supastack-clickhouse]
+    healthcheck:
+      test: ['CMD', 'wget', '-qO-', 'http://localhost:8123/ping']
+      interval: 10s
       timeout: 5s
       retries: 12
 
@@ -169,6 +215,9 @@ services:
       NODE_ENV: production
       LOG_LEVEL: ${LOG_LEVEL:-info}
       SUPASTACK_SERVICE: api
+      # Telemetry store (docs/traces.md). Per-project logins are derived from the password.
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-}
       DATABASE_URL: postgres://supastack:${CONTROL_DB_PASSWORD}@db:5432/supastack
       REDIS_URL: redis://default:${REDIS_PASSWORD}@redis:6379
       MASTER_KEY: ${MASTER_KEY:?MASTER_KEY required}
@@ -252,6 +301,9 @@ services:
       NODE_ENV: production
       LOG_LEVEL: ${LOG_LEVEL:-info}
       SUPASTACK_SERVICE: worker
+      # Telemetry store (docs/traces.md). Per-project logins are derived from the password.
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-}
       DATABASE_URL: postgres://supastack:${CONTROL_DB_PASSWORD}@db:5432/supastack
       REDIS_URL: redis://default:${REDIS_PASSWORD}@redis:6379
       MASTER_KEY: ${MASTER_KEY:?MASTER_KEY required}
