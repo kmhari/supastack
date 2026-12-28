@@ -3,7 +3,7 @@ import { Redis } from 'ioredis';
 import { logger, QUEUES, type ReplicationJobData } from '@supastack/shared';
 import { handleCaddyReload } from './jobs/caddy-reload.js';
 import { handleProvision } from './jobs/provision.js';
-import { handleLifecycle } from './jobs/lifecycle.js';
+import { handleLifecycle, type LifecycleAction } from './jobs/lifecycle.js';
 import { handleBackup } from './jobs/backup.js';
 import { handleBackupSchedulerTick } from './jobs/backup-scheduler.js';
 import { handleHealthReconciler } from './jobs/health-reconciler.js';
@@ -88,7 +88,7 @@ export function startWorkers(): WorkersHandle {
     new Worker(
       QUEUES.lifecycle,
       async (job) => {
-        const action = job.name as 'pause' | 'resume' | 'restart' | 'delete' | 'upgrade';
+        const action = job.name as LifecycleAction;
         await handleLifecycle(
           action,
           job.data as { ref: string; supabaseVersion?: string; backupFirst?: boolean },

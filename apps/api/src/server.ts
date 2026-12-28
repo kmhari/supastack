@@ -60,6 +60,8 @@ import { platformCliLoginRoutes } from './routes/platform-cli-login.js';
 import { platformProxyRoutes } from './routes/platform-proxy.js';
 import { platformMiscRoutes } from './routes/platform-misc.js';
 import { platformReplicationRoutes } from './routes/platform-replication.js';
+import { platformLogSettingsRoutes } from './routes/platform-log-settings.js';
+import { v2AdvisorsRoutes } from './routes/v2-advisors.js';
 import { poolerInternalRoutes } from './routes/pooler-internal.js';
 import { poolerReconcilerRunRoutes } from './routes/pooler-reconciler-run.js';
 import { poolerReregisterRoutes } from './routes/pooler-reregister.js';
@@ -271,6 +273,8 @@ export async function buildApp(): Promise<FastifyInstance> {
   // platformProxyRoutes, so co-registering at root is safe.
   await app.register(platformMiscRoutes); // /platform/* misc at root (base=root, US1)
   await app.register(platformReplicationRoutes); // /platform/replication/*
+  await app.register(platformLogSettingsRoutes); // /platform/projects/:ref/analytics/log-settings
+  await app.register(v2AdvisorsRoutes); // /v2/projects/:ref/advisors/run
   // Feature 086 T012 — the `/api/v1`-prefixed platform mounts were removed after the
   // base=root cutover; the Studio reaches platform routes at the apex `/platform/*`.
   // Studio Next.js API routes that the Supastack API stubs at the root level

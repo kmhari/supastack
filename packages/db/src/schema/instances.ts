@@ -19,6 +19,10 @@ export const supabaseInstances = pgTable(
       enum: ['provisioning', 'running', 'paused', 'stopped', 'failed', 'deleting', 'restoring'],
     }).notNull(),
     supabaseVersion: text('supabase_version').notNull(),
+    // wanted log volume; the worker makes the instance's vector.yml match it
+    logDebugMode: text('log_debug_mode', { enum: ['all', 'errors_only'] })
+      .notNull()
+      .default('all'),
     encryptedSecrets: bytea('encrypted_secrets').notNull(),
     portKong: integer('port_kong').notNull().unique(),
     portStudio: integer('port_studio').notNull().unique(),

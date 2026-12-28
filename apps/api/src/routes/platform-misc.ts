@@ -6,7 +6,7 @@
  * errors. They are intentionally thin — real data lives in other routes
  * (instances, auth, etc.).
  */
-import type { FastifyPluginAsync } from 'fastify';
+import type { FastifyInstance, FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { Queue } from 'bullmq';
 import { Redis } from 'ioredis';
@@ -17,6 +17,7 @@ import {
   ROLE_NAMES,
   roleFromId,
   canTransition,
+  errors,
   logger,
   QUEUES,
   type InstanceState,
@@ -225,6 +226,21 @@ function auditLogEntry(r: {
 // Self-hosted has no billing, so every organization sits on the highest plan
 // and holds every entitlement (see services/entitlements.ts).
 const PLAN = { id: 'enterprise', name: 'Enterprise' } as const;
+
+/** The lint routes run SQL on the project's database: the caller must belong to its organization. */
+async function authorizeProjectRead(
+  app: FastifyInstance,
+  req: FastifyRequest,
+  ref: string,
+): Promise<void> {
+  const [row] = await db()
+    .select({ orgId: schema.supabaseInstances.orgId })
+    .from(schema.supabaseInstances)
+    .where(eq(schema.supabaseInstances.ref, ref))
+    .limit(1);
+  if (!row) throw errors.notFound('project not found');
+  await app.authorizeOrg(req, 'instance.read', row.orgId);
+}
 
 export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
   // ── Feature flags ──────────────────────────────────────────────────────────
@@ -2142,6 +2158,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
   // run-lints — advisory lint queries via per-instance Postgres (T018)
   app.get<RefParams>('/platform/projects/:ref/run-lints', async (req, reply) => {
     app.requireAuth(req);
+    await authorizeProjectRead(app, req, req.params.ref);
     try {
       const results = await withPerInstancePg(req.params.ref, async (pg) => {
         const out: Array<{
@@ -4093,6 +4110,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
     '/platform/projects/:ref/run-lints/:name',
     async (req, reply) => {
       app.requireAuth(req);
+      await authorizeProjectRead(app, req, req.params.ref);
       const check = LINT_CHECKS[req.params.name];
       if (!check) return reply.send([]);
       try {

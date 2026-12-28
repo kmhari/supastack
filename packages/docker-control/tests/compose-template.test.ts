@@ -5,6 +5,7 @@ import path from 'node:path';
 import {
   renderInstanceEnv,
   renderVectorConfig,
+  setVectorLogVolume,
   type ComposeTemplateInputs,
 } from '../src/compose-template.js';
 
@@ -285,5 +286,53 @@ describe('renderVectorConfig — supastack container-name routing', () => {
     expect(o).toContain(`functions: '.appname == "supastack-${REF}-functions-1"'`);
     expect(o).toContain(`include_containers:\n      - supastack-${REF}-`);
     expect(o).not.toMatch(/\.appname == "(supabase-|realtime-dev)/);
+  });
+});
+
+describe('setVectorLogVolume — log volume control on an instance vector.yml', () => {
+  // the real template, rendered the way an instance has it on disk
+  const instanceFile = async () =>
+    renderVectorConfig(
+      await readFile(
+        path.resolve(__dirname, '../../../infra/supabase-template/volumes/logs/vector.yml'),
+        'utf8',
+      ),
+      'abcdefghij0123456789',
+    );
+  const marked = (s: string) => s.split('\n').filter((l) => l.includes('supastack:errors-only'));
+
+  test('happy: errors_only adds one filter to the Postgres and the gateway transform', async () => {
+    const out = setVectorLogVolume(await instanceFile(), 'errors_only');
+    expect(marked(out)).toHaveLength(2);
+    const dbLogs = out.slice(out.indexOf('  db_logs:'), out.indexOf('\nsinks:'));
+    expect(dbLogs).toContain('if !includes(["ERROR", "FATAL", "PANIC"]');
+    const kongLogs = out.slice(out.indexOf('  kong_logs:'), out.indexOf('  kong_err:'));
+    expect(kongLogs).toContain('< 400 { abort }');
+    // the filters come after the fields they read are set
+    expect(dbLogs.indexOf('upcase!')).toBeLessThan(dbLogs.indexOf('includes('));
+    expect(kongLogs.indexOf('status_code = req.status')).toBeLessThan(kongLogs.indexOf('< 400'));
+  });
+
+  test('happy: all leaves an untouched file alone and undoes errors_only exactly', async () => {
+    const original = await instanceFile();
+    expect(setVectorLogVolume(original, 'all')).toBe(original);
+    expect(setVectorLogVolume(setVectorLogVolume(original, 'errors_only'), 'all')).toBe(original);
+  });
+
+  test('happy: applying errors_only twice is the same as once', async () => {
+    const once = setVectorLogVolume(await instanceFile(), 'errors_only');
+    expect(setVectorLogVolume(once, 'errors_only')).toBe(once);
+  });
+
+  test('sad: a file that lost an anchor is refused instead of half-filtered', async () => {
+    const original = await instanceFile();
+    expect(() =>
+      setVectorLogVolume(original.replace('upcase!', 'downcase!'), 'errors_only'),
+    ).toThrow(/anchor not found/);
+    expect(() =>
+      setVectorLogVolume(original.replace('  kong_err:', '  kong_errors:'), 'errors_only'),
+    ).toThrow(/anchor not found/);
+    // turning it off never needs the anchors
+    expect(setVectorLogVolume('sources: {}', 'all')).toBe('sources: {}');
   });
 });

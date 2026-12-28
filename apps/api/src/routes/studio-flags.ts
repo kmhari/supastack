@@ -57,7 +57,6 @@ const OFF_FLAGS = [
   'enableAccountRecoveryInterstitial',
   'enableAccountSecuritySuggestion',
   'enableDashboardRestoreFailedRecovery',
-  'enableLogVolumeControls',
   'enablePasskeyAuth',
   'enableScopedOAuthConsent',
   'enableScopedOAuthManage',
@@ -68,7 +67,6 @@ const OFF_FLAGS = [
   'freeTierGeneralRegionEnrollment',
   'freeTierGeneralRegionSelection',
   'grafanaDashboardIntegrationEnabled',
-  'healthAdvisor',
   'healthAdvisorInHomepage',
   'improvedUserSearch',
   'issuesInbox',
@@ -120,6 +118,10 @@ export const STUDIO_FLAGS: Readonly<Record<string, FlagValue>> = {
   pipelineCreationWizard: true,
   // GoTrue serves it (GOTRUE_MFA_RECOVERY_CODES_* in infra/docker-compose.yml)
   enableAuthRecoveryCodes: true,
+  // served by routes/v2-advisors.ts
+  healthAdvisor: true,
+  // served by routes/platform-log-settings.ts; users still opt in under Feature previews
+  enableLogVolumeControls: true,
   // served by routes/platform-replication.ts
   etlEnableBigQueryPrivateAlpha: 'all',
   etlEnableClickHousePrivateAlpha: 'all',
