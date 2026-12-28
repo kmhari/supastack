@@ -768,9 +768,6 @@ describe('upstream response envelopes', () => {
     [`/platform/organizations/${SLUG}/tax-ids`, { tax_id: null }],
     [`/platform/storage/${REF}/vector-buckets`, { vectorBuckets: [] }],
     [`/platform/storage/${REF}/analytics-buckets`, { data: [] }],
-    [`/platform/replication/${REF}/sources`, { sources: [] }],
-    [`/platform/replication/${REF}/destinations`, { destinations: [] }],
-    [`/platform/replication/${REF}/pipelines`, { pipelines: [] }],
     [
       `/platform/integrations/vercel/connections/project/${REF}`,
       { integrations: [], marketplace_integrations: [] },

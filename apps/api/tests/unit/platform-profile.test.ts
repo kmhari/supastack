@@ -186,12 +186,14 @@ describe('GET /platform/projects/:ref/config/supavisor', () => {
 
 describe('profile disabled_features', () => {
   it.each(['GET', 'POST'] as const)(
-    '%s hides Database > Pipelines: every replication route is a stub',
+    '%s shows Database > Pipelines: the replication routes are real',
     async (method) => {
       const app = await buildApp(true);
       const res = await app.inject({ method, url: '/platform/profile' });
       expect(res.statusCode).toBe(200);
-      expect(res.json().disabled_features).toContain('database:replication');
+      expect(res.json().disabled_features).not.toContain('database:replication');
+      // billing stays hidden
+      expect(res.json().disabled_features).toContain('billing:invoices');
       await app.close();
     },
   );

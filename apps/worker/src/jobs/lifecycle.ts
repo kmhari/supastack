@@ -12,6 +12,7 @@ import {
 } from '@supastack/docker-control';
 import { logger } from '@supastack/shared';
 import { eq } from 'drizzle-orm';
+import { stopAllReplication } from './replication.js';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { enqueueBackup } from './backup-enqueue.js';
@@ -72,6 +73,7 @@ export async function handleLifecycle(
       log.info('restarted-db');
       return;
     case 'delete':
+      await stopAllReplication(ref);
       await composeDown(ctx, { removeVolumes: true });
       await releasePortsForInstance(db(), ref);
       // Unregister pooler tenant before dropping the instance row (feature 005).

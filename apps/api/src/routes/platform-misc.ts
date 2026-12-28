@@ -296,9 +296,6 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
         'billing:invoices',
         'billing:payment_methods',
         'projects:transfer',
-        // Every /platform/replication/* route below is a stub (no ETL backend),
-        // and Studio's Pipelines page throws on their shapes — hide the page.
-        'database:replication',
       ],
       auth0_id: `supastack|${id}`,
       first_name: '',
@@ -332,7 +329,6 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
         'billing:invoices',
         'billing:payment_methods',
         'projects:transfer',
-        'database:replication',
       ],
       auth0_id: `supastack|${id}`,
       first_name: '',
@@ -3208,13 +3204,8 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
   type ReplicationSourcePubParams = { Params: { ref: string; source_id: string; name: string } };
   type ReplicationDestParams = { Params: { ref: string; id: string } };
   type ReplicationPipelineParams = { Params: { ref: string; id: string } };
-  type ReplicationDestPipelineParams = { Params: { ref: string; did: string; pid: string } };
 
   // Sources
-  app.get<RefParams>('/platform/replication/:ref/sources', async (req, reply) => {
-    app.requireAuth(req);
-    return reply.send({ sources: [] });
-  });
 
   app.get<ReplicationSourceParams>(
     '/platform/replication/:ref/sources/:source_id/tables',
@@ -3250,15 +3241,6 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
   );
 
   // Destinations — /validate must be registered before /:id
-  app.get<RefParams>('/platform/replication/:ref/destinations', async (req, reply) => {
-    app.requireAuth(req);
-    return reply.send({ destinations: [] });
-  });
-
-  app.post<RefParams>('/platform/replication/:ref/destinations/validate', async (req, reply) => {
-    app.requireAuth(req);
-    return reply.send({ valid: true });
-  });
 
   app.post<RefParams>('/platform/replication/:ref/destinations', async (req, reply) => {
     app.requireAuth(req);
@@ -3282,15 +3264,6 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
   );
 
   // Pipelines — /validate must be registered before /:id
-  app.get<RefParams>('/platform/replication/:ref/pipelines', async (req, reply) => {
-    app.requireAuth(req);
-    return reply.send({ pipelines: [] });
-  });
-
-  app.post<RefParams>('/platform/replication/:ref/pipelines/validate', async (req, reply) => {
-    app.requireAuth(req);
-    return reply.send({ valid: true });
-  });
 
   app.post<RefParams>('/platform/replication/:ref/pipelines', async (req, reply) => {
     app.requireAuth(req);
@@ -3305,72 +3278,11 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
     },
   );
 
-  app.post<ReplicationPipelineParams>(
-    '/platform/replication/:ref/pipelines/:id/start',
-    async (req, reply) => {
-      app.requireAuth(req);
-      return reply.status(200).send();
-    },
-  );
-
-  app.post<ReplicationPipelineParams>(
-    '/platform/replication/:ref/pipelines/:id/stop',
-    async (req, reply) => {
-      app.requireAuth(req);
-      return reply.status(200).send();
-    },
-  );
-
-  app.get<ReplicationPipelineParams>(
-    '/platform/replication/:ref/pipelines/:id/status',
-    async (req, reply) => {
-      app.requireAuth(req);
-      return reply.send({ status: 'stopped' });
-    },
-  );
-
-  app.get<ReplicationPipelineParams>(
-    '/platform/replication/:ref/pipelines/:id/version',
-    async (req, reply) => {
-      app.requireAuth(req);
-      return reply.send({ version: '1.0.0' });
-    },
-  );
-
-  app.get<ReplicationPipelineParams>(
-    '/platform/replication/:ref/pipelines/:id/replication-status',
-    async (req, reply) => {
-      app.requireAuth(req);
-      return reply.send({});
-    },
-  );
-
-  app.post<ReplicationPipelineParams>(
-    '/platform/replication/:ref/pipelines/:id/rollback-tables',
-    async (req, reply) => {
-      app.requireAuth(req);
-      return reply.send({});
-    },
-  );
-
   // Destinations+Pipelines combined
   app.get<RefParams>('/platform/replication/:ref/destinations-pipelines', async (req, reply) => {
     app.requireAuth(req);
     return reply.send([]);
   });
-
-  app.post<RefParams>('/platform/replication/:ref/destinations-pipelines', async (req, reply) => {
-    app.requireAuth(req);
-    return reply.send({});
-  });
-
-  app.delete<ReplicationDestPipelineParams>(
-    '/platform/replication/:ref/destinations-pipelines/:did/:pid',
-    async (req, reply) => {
-      app.requireAuth(req);
-      return reply.status(204).send();
-    },
-  );
 
   // Tenants
   app.get<RefParams>('/platform/replication/:ref/tenants', async (req, reply) => {
@@ -3381,16 +3293,6 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
   app.get<RefParams>('/platform/replication/:ref/tenants-sources', async (req, reply) => {
     app.requireAuth(req);
     return reply.send([]);
-  });
-
-  app.post<RefParams>('/platform/replication/:ref/tenants-sources', async (req, reply) => {
-    app.requireAuth(req);
-    return reply.send({});
-  });
-
-  app.delete<RefParams>('/platform/replication/:ref/tenants', async (req, reply) => {
-    app.requireAuth(req);
-    return reply.status(204).send();
   });
 
   // ── Account management ───────────────────────────────────────────────────
@@ -4481,14 +4383,6 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
     return reply.send({ id: 0, ref: req.params.ref, clones: [], status: 'idle' });
   });
 
-  app.get<ReplicationDestParams>(
-    '/platform/replication/:ref/destinations/:id',
-    async (req, reply) => {
-      app.requireAuth(req);
-      return reply.send({ id: req.params.id });
-    },
-  );
-
   app.post<ReplicationDestParams>(
     '/platform/replication/:ref/destinations/:id',
     async (req, reply) => {
@@ -4497,27 +4391,11 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
     },
   );
 
-  app.get<ReplicationPipelineParams>(
-    '/platform/replication/:ref/pipelines/:id',
-    async (req, reply) => {
-      app.requireAuth(req);
-      return reply.send({ id: req.params.id });
-    },
-  );
-
   app.post<ReplicationPipelineParams>(
     '/platform/replication/:ref/pipelines/:id',
     async (req, reply) => {
       app.requireAuth(req);
       return reply.send(req.body ?? {});
-    },
-  );
-
-  app.post<ReplicationPipelineParams>(
-    '/platform/replication/:ref/pipelines/:id/version',
-    async (req, reply) => {
-      app.requireAuth(req);
-      return reply.send({ version: '1.0.0' });
     },
   );
 
@@ -4530,14 +4408,6 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
 
   app.post<ReplicationSourcePubParams>(
     '/platform/replication/:ref/sources/:source_id/publications/:name',
-    async (req, reply) => {
-      app.requireAuth(req);
-      return reply.send(req.body ?? {});
-    },
-  );
-
-  app.post<ReplicationDestPipelineParams>(
-    '/platform/replication/:ref/destinations-pipelines/:did/:pid',
     async (req, reply) => {
       app.requireAuth(req);
       return reply.send(req.body ?? {});

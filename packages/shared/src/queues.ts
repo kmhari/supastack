@@ -28,6 +28,8 @@ export const QUEUES = {
   certCheck: 'cert-check',
   // feature 116 — admin ops console resource/health/log sampler (worker-only)
   observer: 'supastack.observer',
+  // replication pipelines — start/stop/delete one etl-replicator container
+  replication: 'supastack.replication',
 } as const;
 
 export type QueueKey = keyof typeof QUEUES;

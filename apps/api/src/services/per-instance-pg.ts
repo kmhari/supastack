@@ -53,6 +53,8 @@ export interface PerInstancePgOpts {
    * `read_only_violation` by the db-query route (feature 013).
    */
   readOnly?: boolean;
+  /** Role to connect as (default 'postgres'). `supabase_admin` shares its password. */
+  user?: string;
 }
 
 /**
@@ -98,7 +100,7 @@ export async function withPerInstancePg<T>(
   const clientCfg: pg.ClientConfig = {
     host: 'host.docker.internal',
     port,
-    user: 'postgres',
+    user: opts.user ?? 'postgres',
     password: secrets.postgresPassword,
     database: opts.database ?? 'postgres',
     ssl: false,
