@@ -17,6 +17,7 @@ import {
   PAT_SUNSET_WARN_DAYS,
   idleExpiryEnforced,
 } from '../services/api-tokens.js';
+import type { CredentialScope } from '../services/credential-scope.js';
 import { hasVerifiedMfaFactor } from '../services/mfa-factors.js';
 import { isFirstPartyOnlySurface } from './surface.js';
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
@@ -42,6 +43,8 @@ declare module 'fastify' {
       oauthClientId?: string;
       /** JWT `jti`, IFF authenticated via an OAuth access token. */
       oauthJti?: string;
+      /** Limits the credential was issued with. Absent = everything its user may do. */
+      scope?: CredentialScope;
     };
   }
 }

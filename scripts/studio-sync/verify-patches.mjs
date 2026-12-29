@@ -66,6 +66,7 @@ const OUR_DOCKERFILE = 'infra/studio-platform/Dockerfile';
 const UPSTREAM_DOCKERFILE = 'apps/studio/Dockerfile';
 const OUR_FGA_FILE = 'apps/api/src/services/fga-permissions.ts';
 const FGA_REQUIREMENTS = 'packages/api-types/types/fga-requirements.ts';
+const OUR_FGA_REQUIREMENTS = 'apps/api/src/services/fga-requirements.ts';
 
 // Which dashboard_auth flag gates each auth screen. A screen whose flag patch 1
 // disables is unreachable, so an unguarded widget there is latent, not live —
@@ -377,6 +378,10 @@ let resolvedFlags = null;
             `Studio pins shared-types ${wanted}; re-copy the ids and update the version in ${OUR_FGA_FILE}`,
           ]),
       ...missing.map((id) => `Studio requires ${id}, our list does not have it`),
+      // the api maps its /v1 routes to permission ids from a copy of that file
+      ...(read(OUR_FGA_REQUIREMENTS) === show(ref, FGA_REQUIREMENTS)
+        ? []
+        : [`${OUR_FGA_REQUIREMENTS} differs from ${FGA_REQUIREMENTS}; copy it over again`]),
     ];
     if (problems.length)
       c(false, `${problems.length} problem(s) with the copied id list`, problems);

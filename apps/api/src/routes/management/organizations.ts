@@ -11,6 +11,7 @@ import { db, schema } from '@supastack/db';
 import type { Organization } from '@supastack/shared';
 import { eq } from 'drizzle-orm';
 import type { FastifyPluginAsync } from 'fastify';
+import { orgInScope } from '../../services/credential-scope.js';
 import { orgToOrganization } from '../../services/mgmt-api-mapping.js';
 
 export const organizationsRoutes: FastifyPluginAsync = async (app) => {
@@ -24,6 +25,6 @@ export const organizationsRoutes: FastifyPluginAsync = async (app) => {
         eq(schema.organizationMembers.organizationId, schema.organizations.id),
       )
       .where(eq(schema.organizationMembers.userId, user.id));
-    return rows.map(orgToOrganization);
+    return rows.filter((row) => orgInScope(user.scope, row.id)).map(orgToOrganization);
   });
 };
