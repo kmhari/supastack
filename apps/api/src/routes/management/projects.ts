@@ -9,13 +9,14 @@ import type { FastifyPluginAsync } from 'fastify';
 import type { Project } from '@supastack/shared';
 import { ManagementApiError } from '../../plugins/mgmt-api-errors.js';
 import { getProjectByRef, listProjectsForUser } from '../../services/project-store.js';
+import { projectInScope } from '../../services/credential-scope.js';
 import { instanceToProject } from '../../services/mgmt-api-mapping.js';
 
 export const projectsRoutes: FastifyPluginAsync = async (app) => {
   app.get('/projects', async (req): Promise<Project[]> => {
     const user = app.requireAuth(req);
     const rows = await listProjectsForUser(user.id);
-    return rows.map(instanceToProject);
+    return rows.filter((row) => projectInScope(user.scope, row)).map(instanceToProject);
   });
 
   app.get<{ Params: { ref: string } }>('/projects/:ref', async (req): Promise<Project> => {

@@ -10,6 +10,7 @@ yarn.lock
 # Vendored upstream — never our format
 infra/supabase-template/
 apps/web/src/theme/
+apps/api/src/services/fga-requirements.ts
 
 # Static GitHub Pages site — standalone CDN/in-browser-Babel prototype, own format
 website/
