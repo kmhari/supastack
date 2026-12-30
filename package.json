@@ -27,21 +27,21 @@
     "dev:web": "pnpm --filter @supastack/web dev"
   },
   "devDependencies": {
-    "@types/node": "^20.16.0",
-    "@types/pg": "^8.11.10",
-    "@typescript-eslint/eslint-plugin": "^8.0.0",
-    "@typescript-eslint/parser": "^8.0.0",
-    "@vitest/coverage-v8": "^2.0.0",
-    "eslint": "^9.10.0",
-    "eslint-config-prettier": "^9.1.0",
-    "pg": "^8.13.0",
-    "prettier": "^3.3.3",
-    "typescript": "^5.6.0",
-    "vitest": "^2.0.0"
+    "@types/node": "^20.19.43",
+    "@types/pg": "^8.23.1",
+    "@typescript-eslint/eslint-plugin": "^8.79.0",
+    "@typescript-eslint/parser": "^8.79.0",
+    "@vitest/coverage-v8": "^2.1.9",
+    "eslint": "^9.39.5",
+    "eslint-config-prettier": "^9.1.2",
+    "pg": "^8.23.1",
+    "prettier": "~3.8.3",
+    "typescript": "^5.9.3",
+    "vitest": "^2.1.9"
   },
   "pnpm": {
     "overrides": {
-      "fast-uri": ">=3.1.2",
+      "fast-uri": ">=3.1.9 <4",
       "esbuild@>=0.27.3 <0.28.1": ">=0.28.1"
     }
   }

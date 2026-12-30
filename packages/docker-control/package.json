@@ -16,11 +16,11 @@
   "dependencies": {
     "@supastack/crypto": "workspace:*",
     "@supastack/shared": "workspace:*",
-    "dockerode": "^4.0.2"
+    "dockerode": "^4.0.12"
   },
   "devDependencies": {
-    "@types/dockerode": "^3.3.31",
-    "typescript": "^5.6.0",
-    "vitest": "^2.0.0"
+    "@types/dockerode": "^3.3.47",
+    "typescript": "^5.9.3",
+    "vitest": "^2.1.9"
   }
 }
