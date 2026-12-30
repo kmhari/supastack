@@ -36,6 +36,11 @@ export const SERVICE_IMAGE_REPO: Record<string, string> = {
   functions: 'supabase/edge-runtime',
   kong: 'kong/kong',
   analytics: 'supabase/logflare',
+  imgproxy: 'ghcr.io/imgproxy/imgproxy',
+};
+
+/** Repositories older projects still run, tried when the current one is absent. */
+const PREVIOUS_IMAGE_REPO: Record<string, string> = {
   imgproxy: 'darthsim/imgproxy',
 };
 
@@ -44,13 +49,13 @@ export const FALLBACK_TAGS: Record<string, string> = {
   db: '15.8.1.085',
   auth: 'v2.200.0',
   rest: 'v14.18',
-  realtime: 'v2.76.5',
-  storage: 'v1.60.10',
-  meta: 'v0.96.3',
+  realtime: 'v2.190.20',
+  storage: 'v1.112.8',
+  meta: 'v1.1.1',
   functions: 'v1.82.0',
   kong: '3.9.5',
-  analytics: '1.36.1',
-  imgproxy: 'v3.30.1',
+  analytics: '1.56.0',
+  imgproxy: 'v4.0.25',
 };
 
 export interface ServiceVersions {
@@ -77,7 +82,9 @@ export async function readImageTags(ref: string): Promise<Record<string, string>
   }
   const out: Record<string, string> = {};
   for (const [svc, repo] of Object.entries(SERVICE_IMAGE_REPO)) {
-    const m = compose.match(new RegExp(`image:\\s*${escapeRepo(repo)}:(\\S+)`));
+    const tagOf = (r: string) => compose.match(new RegExp(`image:\\s*${escapeRepo(r)}:(\\S+)`));
+    const previous = PREVIOUS_IMAGE_REPO[svc];
+    const m = tagOf(repo) ?? (previous ? tagOf(previous) : null);
     out[svc] = m?.[1] ?? FALLBACK_TAGS[svc] ?? '';
   }
   return out;

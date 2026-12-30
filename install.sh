@@ -334,14 +334,14 @@ INSTANCE_IMAGES=(
   supabase/postgres:15.8.1.085
   supabase/gotrue:v2.200.0
   postgrest/postgrest:v14.18
-  supabase/realtime:v2.76.5
-  supabase/storage-api:v1.60.10
+  supabase/realtime:v2.190.20
+  supabase/storage-api:v1.112.8
   supabase/edge-runtime:v1.82.0
-  supabase/postgres-meta:v0.96.3
-  supabase/logflare:1.36.1
+  supabase/postgres-meta:v1.1.1
+  supabase/logflare:1.56.0
   supabase/studio:2026.12.21-sha-0ceff90
   kong/kong:3.9.5
-  darthsim/imgproxy:v3.30.1
+  ghcr.io/imgproxy/imgproxy:v4.0.25
   timberio/vector:0.62.0-alpine
 )
 info "Pulling ${#INSTANCE_IMAGES[@]} per-project Supabase images in parallel (needed for project creation)…"
