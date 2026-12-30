@@ -384,6 +384,36 @@
         </div>
       </section>
 
+      <section class="card" id="local" hidden>
+        <h2>Studio's own routes</h2>
+        <p class="hint">
+          The dashboard's own server answers these at <code>/api/…</code> under its base path. This
+          server never sees them, so they are not counted above. In platform mode Studio refuses
+          every route that is not on its own allowlist, so "Blocked" is upstream's choice and not a
+          gap here. A blocked route with a call site is worth a look: that screen gets "not found"
+          unless the call is switched off in platform mode.
+        </p>
+        <div class="scroll">
+          <table id="local-routes">
+            <thead>
+              <tr>
+                <th>Method</th>
+                <th>Path</th>
+                <th>Platform mode</th>
+                <th>Studio call site</th>
+                <th>Live check</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <p class="hint">
+          Live check is the status a plain GET with no sign-in got when the page was built. 401
+          means the route asks for sign-in. Empty means the route has no GET, or no dashboard was
+          given to check against.
+        </p>
+      </section>
+
       <section class="card" id="also" hidden>
         <h2>Also check</h2>
         <div id="also-body"></div>
@@ -630,10 +660,34 @@
       }
       render();
 
+      // ---- Studio's own routes: blocked ones with a call site first
+      if (D.local.length) {
+        document.getElementById('local').hidden = false;
+        const worst = (r) => (r.platform === 'blocked' ? (r.studio ? 0 : 1) : 2);
+        const localRow = (r) =>
+          el(
+            'tr',
+            {},
+            el('td', { className: 'method', textContent: r.methods }),
+            el('td', { className: 'path', textContent: r.path }),
+            el(
+              'td',
+              { className: 'answer' },
+              dot(r.platform === 'allowed' ? 'own' : 'triaged'),
+              r.platform === 'allowed' ? 'Allowed' : 'Blocked by Studio',
+            ),
+            el('td', { className: 'path', textContent: r.studio || '—' }),
+            el('td', { className: 'num', textContent: r.live || '—' }),
+          );
+        D.local.sort((a, b) => worst(a) - worst(b) || a.path.localeCompare(b.path));
+        document.querySelector('#local-routes tbody').append(...D.local.map(localRow));
+      }
+
       // ---- the rest: shown only when there is something to say
       const also = [
         ['Drift since base', D.drift],
         ['Triage list problems', D.triageProblems],
+        ["Studio's own routes", D.localStale],
         ['Call sites the scan cannot read (a variable path or a raw API_URL fetch)', D.opaque],
       ].filter(([, items]) => items.length);
       if (also.length) {

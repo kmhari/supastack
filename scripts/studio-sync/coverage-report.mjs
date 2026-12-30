@@ -16,11 +16,13 @@
 //   --out <path>       page to write (default: ./studio-coverage.html)
 //   --probe <url>, --ref, --org   passed to api-contract-diff; each probed
 //                      operation's verdict leads its Note (needs SUPASTACK_PROBE_TOKEN)
+//   --studio <url>     a running dashboard, base path included (https://host/dashboard);
+//                      each of Studio's own GET routes is fetched once, with no sign-in
 //
 // Exit: 0 page written | 2 usage error or a script it runs failed
 
 import { spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadManifest, loadTriage, moduleOf, routeTable, shape } from './routes.mjs';
@@ -127,6 +129,82 @@ for (const call of demand.calls) {
     });
 }
 
+// ---- Studio's own server routes (`<base path>/api/*`).
+// The Studio container answers these, not our api, so neither the type files
+// nor the route manifest list them. In platform mode Studio refuses every one
+// that is missing from its own allowlist (start.ts, lib/hosted-api-allowlist.ts).
+// routes/api/platform and routes/api/v1 are left out: they are the
+// IS_PLATFORM=false twins of the operations above and never run in our mode.
+const studioDir = resolve(studioRoot, 'apps/studio');
+const apiDir = resolve(studioDir, 'routes/api');
+const local = { routes: [], stale: [] };
+// A checkout from before the TanStack port has no routes/api: nothing to list.
+if (existsSync(apiDir)) {
+  const files = readdirSync(studioDir, { recursive: true })
+    .map((f) => f.replaceAll('\\', '/'))
+    .filter(
+      (f) =>
+        /\.tsx?$/.test(f) &&
+        !/(^|\/)(node_modules|tests|__mocks__)\/|\.(test|spec|stories)\.tsx?$/.test(f) &&
+        f !== 'routeTree.gen.ts',
+    )
+    .map((f) => [f, readFileSync(resolve(studioDir, f), 'utf8')]);
+  const allow = [
+    ...(files.find(([f]) => f === 'lib/hosted-api-allowlist.ts')?.[1] ?? '').matchAll(
+      /^\s*'([^']+)',/gm,
+    ),
+  ].map((m) => m[1]);
+  const callers = files.filter(([f]) => !f.startsWith('routes/api/') && !f.includes('allowlist'));
+  const used = new Set();
+  for (const [file, text] of files) {
+    if (!file.startsWith('routes/api/') || /^routes\/api\/(platform|v1)\//.test(file)) continue;
+    const path = text.match(/createFileRoute\('([^']+)'\)/)?.[1].replace(/\/$/, '');
+    if (!path) continue;
+    const methods = [
+      ...new Set(
+        text
+          .slice(text.lastIndexOf('handlers'))
+          .match(/\b(GET|POST|PUT|PATCH|DELETE)\b(?=\s*[:,}])/g),
+      ),
+    ];
+    // Same test as Studio's isHostedSupportedApiPath: the entry is a path suffix.
+    const entry = allow.find((a) => path.endsWith(a));
+    if (entry) used.add(entry);
+    // `(?<!routes)`: a comment naming the handler file is not a call.
+    const called = new RegExp(
+      '(?<!routes)' + path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\w/-])',
+    );
+    local.routes.push({
+      methods: methods.join(' '),
+      path,
+      platform: entry ? 'allowed' : 'blocked',
+      studio: callers.find(([, t]) => called.test(t))?.[0] ?? '',
+      live: '',
+    });
+  }
+  local.stale = allow
+    .filter((a) => !used.has(a))
+    .map((a) => `On Studio's platform-mode allowlist, but no route file serves it: ${a}`);
+  // Upstream moved the handlers or the allowlist: fail loudly, not with an empty table.
+  if (!local.routes.length || !allow.length) {
+    console.error('routes/api exists, but no Studio route or allowlist entry could be read');
+    process.exit(2);
+  }
+  if (opts.studio)
+    await Promise.all(
+      local.routes
+        .filter((r) => r.methods.split(' ').includes('GET'))
+        .map(async (r) => {
+          r.live = await fetch(opts.studio.replace(/\/$/, '') + r.path, {
+            signal: AbortSignal.timeout(15000),
+          }).then(
+            (res) => String(res.status),
+            () => 'no answer',
+          );
+        }),
+    );
+}
+
 const headSha = spawnSync('git', ['rev-parse', '--short=10', contract.head], {
   cwd: studioRoot,
   encoding: 'utf8',
@@ -141,6 +219,8 @@ const data = {
     generated: new Date().toISOString().slice(0, 10),
   },
   rows: [...rows.values()],
+  local: local.routes,
+  localStale: local.stale,
   opaque: demand.opaque,
   drift: contract.surfaces.flatMap((s) => [
     ...s.removed.map((x) => `Upstream removed ${x.methods.join(' ')} ${x.path}`),
@@ -165,4 +245,8 @@ const open = data.rows.filter((r) => r.studio && (r.answer === '501' || r.answer
 console.log(`wrote ${out}`);
 console.log(
   `  ${data.rows.length} operations | ${open.length} called by Studio with no answer and no triage note`,
+);
+const blocked = data.local.filter((r) => r.platform === 'blocked');
+console.log(
+  `  ${data.local.length} Studio-local routes | ${blocked.length} blocked in platform mode, ${blocked.filter((r) => r.studio).length} of those have a call site`,
 );
