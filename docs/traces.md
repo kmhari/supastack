@@ -48,6 +48,16 @@ Flags served to Studio: `enableTracesWaterfall: true`, `otelUnifiedLogs: true`,
 The last two point the per-service log pages, the Logs Explorer and the
 Observability reports at this store instead of Logflare.
 
+The api reads logs from this store only:
+
+| Reader                                                    | What it reads                                               |
+| --------------------------------------------------------- | ----------------------------------------------------------- |
+| `…/analytics/endpoints/logs.all.otel`, `logs.all`, `logs` | The caller's ClickHouse SQL.                                |
+| Health Advisor error-rate checks                          | Status and path of the last hour's `edge_logs` rows.        |
+| Admin console, `project:<ref>:<service>`                  | The newest lines of one source.                             |
+| `/v1/projects/:ref/analytics/endpoints/logs.all`          | Nothing: answers 410, as the Management API now does.       |
+| Other `/platform/…/analytics/endpoints/<name>`            | Nothing: `service-health`, `usage.*` and the like are `[]`. |
+
 ## Gateway log fields
 
 Studio's reports read these `log_attributes` of an `edge_logs` row:

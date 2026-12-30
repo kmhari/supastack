@@ -89,13 +89,14 @@ echo "    response: $(echo "$CALL_RES" | head -c 200)..."
 echo "==> [4] get_logs via direct API call (US4)"
 if [[ -n "${SUPASTACK_PROJECT_REF:-}" ]]; then
   API="https://api.${SUPASTACK_APEX}"
-  LOGS_RES=$(curl -sk "${API}/v1/projects/${SUPASTACK_PROJECT_REF}/analytics/endpoints/logs.all?service=api" \
+  LOGS_RES=$(curl -sk -G "${API}/v1/projects/${SUPASTACK_PROJECT_REF}/analytics/endpoints/logs" \
+    --data-urlencode "sql=select id, timestamp, event_message from logs where source = 'edge_logs' limit 5" \
     -H "Authorization: Bearer ${JWT}" -w '\nHTTP %{http_code}\n')
   STATUS=$(echo "$LOGS_RES" | grep -oE 'HTTP [0-9]+' | tail -1 | awk '{print $2}')
   if [[ "$STATUS" == "200" ]]; then
     echo "    200 — logs endpoint accessible via OAuth bearer"
   elif [[ "$STATUS" == "503" ]]; then
-    echo "    503 (analytics_unreachable) — endpoint present but logflare not reachable (acceptable in test env)"
+    echo "    503 — endpoint present but the project has no log store (acceptable in test env)"
   else
     echo "    WARN: unexpected status $STATUS for get_logs"
   fi

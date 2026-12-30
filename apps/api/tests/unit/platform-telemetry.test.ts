@@ -175,6 +175,29 @@ describe('logs.all.otel', () => {
   });
 });
 
+describe('logs.all on /platform', () => {
+  const url = `/platform/projects/${REF}/analytics/endpoints/logs.all`;
+
+  it('happy: runs ClickHouse SQL on the same store as logs.all.otel', async () => {
+    answer([{ id: 'a' }]);
+    const res = await app.inject({ method: 'GET', url, query: { sql: 'select id from logs' } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ result: [{ id: 'a' }] });
+    expect(sent().url.searchParams.get('database')).toBe(`p_${REF}`);
+  });
+
+  it('sad: SQL in another dialect comes back as a 400 with the reason, never as empty', async () => {
+    refuse(400, '62', 'Code: 62. DB::Exception: Syntax error');
+    const res = await app.inject({
+      method: 'GET',
+      url,
+      query: { sql: 'select t.id from edge_logs t cross join unnest(t.metadata) as m' },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.message).toContain('Syntax error');
+  });
+});
+
 describe('GET|POST /v1/projects/:ref/analytics/endpoints/logs', () => {
   const V1_LOGS = `/v1/projects/${REF}/analytics/endpoints/logs`;
   // the query the MCP `get_logs`/`query_logs` tools send for the api service

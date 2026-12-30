@@ -20,8 +20,8 @@ import {
   type HealthGroup,
   type PgProbe,
 } from '../services/health-advisor.js';
-import { queryLogs } from '../services/logflare-client.js';
 import { PerInstancePgConnectError, withPerInstancePg } from '../services/per-instance-pg.js';
+import { queryTelemetry } from '../services/telemetry-query.js';
 
 const Body = z.object({
   data: z.object({
@@ -32,10 +32,11 @@ const Body = z.object({
   }),
 });
 
-// shortcut: the newest 1000 gateway requests of the window, counted here, because
-// the analytics SQL translator rejects GROUP BY. Enough for a rate; switch to an
-// aggregate if a project outgrows it.
-const GATEWAY_SQL = `select r.status_code, rq.path from edge_logs t cross join unnest(t.metadata) as m cross join unnest(m.response) as r cross join unnest(m.request) as rq where t.timestamp > timestamp_sub(current_timestamp(), interval ${ERROR_RATE_WINDOW_MINUTES} minute) order by t.timestamp desc limit 1000`;
+// shortcut: the newest 1000 gateway requests of the window, counted here. Enough
+// for a rate; switch to an aggregate if a project outgrows it.
+const GATEWAY_SQL = `SELECT log_attributes['response.status_code'] AS status_code, log_attributes['request.path'] AS path
+FROM logs WHERE source = 'edge_logs' AND timestamp > now() - INTERVAL ${ERROR_RATE_WINDOW_MINUTES} MINUTE
+ORDER BY timestamp DESC LIMIT 1000`;
 
 async function probePg(ref: string): Promise<PgProbe> {
   try {
@@ -67,7 +68,7 @@ async function probePg(ref: string): Promise<PgProbe> {
 }
 
 async function gatewayRequests(ref: string): Promise<GatewayRequest[]> {
-  const rows = await queryLogs(ref, { sql: GATEWAY_SQL });
+  const rows = await queryTelemetry(ref, GATEWAY_SQL);
   return rows.map((r) => ({ status: Number(r.status_code), path: String(r.path ?? '') }));
 }
 

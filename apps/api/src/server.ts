@@ -457,7 +457,7 @@ export async function buildApp(): Promise<FastifyInstance> {
       await mgmt.register(oauthRegisterRoutes);
       await mgmt.register(oauthAuthorizeRoutes);
       await mgmt.register(oauthTokenRoutes);
-      // Feature 014 US4 — get_logs (Logflare forwarder):
+      // logs.all, retired upstream: answers 410
       await mgmt.register(logsRoutes);
       // Feature 014 US5 — list_storage_buckets (storage reverse-proxy):
       await mgmt.register(storageBucketsRoutes);

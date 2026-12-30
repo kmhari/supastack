@@ -64,7 +64,6 @@ vi.mock('../../src/services/platform-proxy-helpers.js', async (importOriginal) =
     portKong: 0,
     serviceRoleKey: 'test-srk',
     dashboardPassword: 'test-dp',
-    logflarePrivateAccessToken: 'test-lpat',
   };
   return {
     ...real,
@@ -182,65 +181,18 @@ describe('Fake-upstream proxy contract tests', () => {
   });
 
   describe('analytics', () => {
-    it('rewrites endpoints/<name> → endpoints/query/<name>, injects X-API-KEY, strips dashboard bearer', async () => {
-      const res = await app.inject({
-        method: 'GET',
-        url: '/platform/projects/testref/analytics/endpoints/logs.all?sql=SELECT%201',
-        headers: { authorization: 'Bearer user-token', apikey: 'anon-key' },
-      });
-
-      expect(res.statusCode).toBe(200);
-      expect(lastRequest).not.toBeNull();
-      // Logflare run-by-name route is endpoints/query/:name (probe: endpoints/<name> → 400);
-      // self-hosted vector tags project="default", bound via the injected query param.
-      expect(lastRequest!.path).toBe(
-        '/analytics/v1/api/endpoints/query/logs.all?sql=SELECT%201&project=default',
-      );
-      expect(lastRequest!.path).not.toContain('endpoints/endpoints');
-      // Logflare authenticates via X-API-KEY, not the forwarded dashboard bearer (probe: bearer-only → 401).
-      expect(lastRequest!.headers['x-api-key']).toBe('test-lpat');
-      expect(lastRequest!.headers['authorization']).toBeUndefined();
-      expect(lastRequest!.headers['apikey']).toBeUndefined();
-    });
-
-    it('leaves endpoints/query/<name> unchanged (idempotent — lets the proxy be probed behind the stub)', async () => {
-      const res = await app.inject({
-        method: 'GET',
-        url: '/platform/projects/testref/analytics/endpoints/query/logs.all',
-        headers: { authorization: 'Bearer user-token' },
-      });
-
-      expect(res.statusCode).toBe(200);
-      expect(lastRequest!.path).toBe('/analytics/v1/api/endpoints/query/logs.all?project=default');
-      expect(lastRequest!.path).not.toContain('query/query');
-      expect(lastRequest!.headers['x-api-key']).toBe('test-lpat');
-    });
-
-    it('degrades a Cloud-only metric endpoint upstream error to 200 {result:[]}', async () => {
-      nextResponseStatus = 500; // self-hosted Logflare 500s on usage.api-counts (BigQuery dialect)
-      nextResponseBody = '"Internal Server Error"';
-      const res = await app.inject({
-        method: 'GET',
-        url: '/platform/projects/testref/analytics/endpoints/usage.api-counts',
-        headers: { authorization: 'Bearer user-token' },
-      });
-
-      expect(lastRequest).not.toBeNull(); // it DID hit upstream
-      expect(res.statusCode).toBe(200);
-      expect(res.json()).toEqual({ result: [] });
-    });
-
-    it('surfaces upstream errors for the real logs.all endpoint (no masking)', async () => {
-      nextResponseStatus = 400; // e.g. user bad SQL in the Logs Explorer
-      nextResponseBody = '{"error":"bad sql"}';
-      const res = await app.inject({
-        method: 'GET',
-        url: '/platform/projects/testref/analytics/endpoints/logs.all?sql=BAD',
-        headers: { authorization: 'Bearer user-token' },
-      });
-
-      expect(res.statusCode).toBe(400);
-      expect(res.json()).toEqual({ error: 'bad sql' });
+    it('answers a named endpoint as empty without a request to the project', async () => {
+      nextResponseStatus = 500; // would surface if the call were still forwarded
+      for (const name of ['usage.api-counts', 'service-health', 'query/auth.metrics']) {
+        const res = await app.inject({
+          method: 'GET',
+          url: `/platform/projects/testref/analytics/endpoints/${name}`,
+          headers: { authorization: 'Bearer user-token' },
+        });
+        expect(res.statusCode).toBe(200);
+        expect(res.json()).toEqual({ result: [] });
+      }
+      expect(lastRequest).toBeNull();
     });
   });
 });

@@ -2,6 +2,7 @@
  * Studio's Logs page on the telemetry store (docs/traces.md):
  *
  *   GET|POST /platform/projects/:ref/analytics/endpoints/logs.all.otel
+ *   GET|POST /platform/projects/:ref/analytics/endpoints/logs.all
  *     Runs Studio's ClickHouse SQL over the project's `logs` table.
  *   GET|POST /v1/projects/:ref/analytics/endpoints/logs
  *     The same query through the Management API (`v1-get-project-logs`,
@@ -113,6 +114,8 @@ export const platformTelemetryRoutes: FastifyPluginAsync = async (app) => {
   };
   for (const url of [
     '/platform/projects/:ref/analytics/endpoints/logs.all.otel',
+    // what Studio calls with the otel flags off: same store, so it must send ClickHouse SQL
+    '/platform/projects/:ref/analytics/endpoints/logs.all',
     '/v1/projects/:ref/analytics/endpoints/logs',
   ]) {
     app.route({ method: ['GET', 'POST'], url, handler: logsHandler });

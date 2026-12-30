@@ -11,10 +11,20 @@ import type { FastifyPluginAsync } from 'fastify';
 import { desc, eq } from 'drizzle-orm';
 import { db, schema } from '@supastack/db';
 import { getApex } from '@supastack/shared';
-import { queryLogs, type LogService } from '../services/logflare-client.js';
+import { queryTelemetry } from '../services/telemetry-query.js';
 import { inspectQueues } from '../services/queue-inspector.js';
 
 const VERSION = process.env.SUPASTACK_VERSION ?? 'dev';
+
+/** The short service names the console accepts in `project:<ref>:<service>`; a log source name works too. */
+const LOG_SOURCE: Record<string, string> = {
+  api: 'edge_logs',
+  postgres: 'postgres_logs',
+  'edge-function': 'function_logs',
+  auth: 'auth_logs',
+  storage: 'storage_logs',
+  realtime: 'realtime_logs',
+};
 
 function apexOf(): string | null {
   return getApex();
@@ -147,18 +157,23 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
       }
 
       // project:<ref>:<service>
-      const m = source.match(/^project:([a-z0-9]{20}):([a-z-]+)$/);
+      const m = source.match(/^project:([a-z0-9]{20}):([a-z_-]+)$/);
       if (m) {
         const [, ref, service] = m;
         try {
-          const rows = await queryLogs(ref!, { service: service as LogService });
+          // the newest `tail` lines, printed oldest first
+          const rows = await queryTelemetry(
+            ref!,
+            `SELECT timestamp, event_message FROM logs WHERE source = {source:String} ORDER BY timestamp DESC LIMIT ${tail}`,
+            { params: { source: LOG_SOURCE[service!] ?? service! } },
+          );
           return reply.send({
             source,
             capturedAt: new Date().toISOString(),
             fresh: true,
             lines: rows
-              .map((r) => `${r.timestamp ?? ''} ${r.event_message ?? ''}`.trim())
-              .slice(-tail),
+              .reverse()
+              .map((r) => `${r.timestamp ?? ''} ${r.event_message ?? ''}`.trim()),
           });
         } catch {
           return reply.send({ source, capturedAt: null, fresh: true, lines: [] });

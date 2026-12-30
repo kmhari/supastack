@@ -47,7 +47,10 @@ vi.mock('@supastack/db', () => {
 
 const inspectQueues = vi.fn();
 vi.mock('../../src/services/queue-inspector.js', () => ({ inspectQueues: () => inspectQueues() }));
-vi.mock('../../src/services/logflare-client.js', () => ({ queryLogs: vi.fn(async () => []) }));
+const queryTelemetry = vi.fn();
+vi.mock('../../src/services/telemetry-query.js', () => ({
+  queryTelemetry: (...args: unknown[]) => queryTelemetry(...args),
+}));
 
 const { adminRoutes } = await import('../../src/routes/admin.js');
 
@@ -261,6 +264,49 @@ describe('GET /admin/queues', () => {
     const res = await app.inject({ method: 'GET', url: '/api/v1/admin/queues' });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ queues: [] });
+    await app.close();
+  });
+});
+
+describe('GET /admin/logs for a project', () => {
+  const REF = 'abcdefghijklmnopqrst';
+  const logs = (app: FastifyInstance, service: string, tail = '') =>
+    app.inject({
+      method: 'GET',
+      url: `/api/v1/admin/logs?source=project:${REF}:${service}${tail && `&tail=${tail}`}`,
+    });
+
+  it('happy: reads the newest lines of the service from the store, printed oldest first', async () => {
+    queryTelemetry.mockReset().mockResolvedValue([
+      { timestamp: '2026-12-30 10:00:02', event_message: 'second' },
+      { timestamp: '2026-12-30 10:00:01', event_message: 'first' },
+    ]);
+    const app = await buildApp({ admin: true });
+    const res = await logs(app, 'api', '2');
+    expect(res.json().lines).toEqual(['2026-12-30 10:00:01 first', '2026-12-30 10:00:02 second']);
+    const [ref, sql, opts] = queryTelemetry.mock.calls[0]!;
+    expect(ref).toBe(REF);
+    expect(sql).toContain('ORDER BY timestamp DESC LIMIT 2');
+    expect(opts).toEqual({ params: { source: 'edge_logs' } });
+    // a log source name is taken as it is
+    await logs(app, 'postgrest_logs');
+    expect(queryTelemetry.mock.calls[1]![2]).toEqual({ params: { source: 'postgrest_logs' } });
+    await app.close();
+  });
+
+  it('sad: a project with no store shows no lines, and a malformed source is not queried', async () => {
+    queryTelemetry.mockReset().mockRejectedValue(new Error('this project has no telemetry store'));
+    const app = await buildApp({ admin: true });
+    const res = await logs(app, 'api');
+    expect(res.statusCode).toBe(200);
+    expect(res.json().lines).toEqual([]);
+    queryTelemetry.mockClear();
+    const bad = await app.inject({
+      method: 'GET',
+      url: `/api/v1/admin/logs?source=project:${REF}:api'%20OR%201=1`,
+    });
+    expect(bad.json().lines).toEqual([]);
+    expect(queryTelemetry).not.toHaveBeenCalled();
     await app.close();
   });
 });

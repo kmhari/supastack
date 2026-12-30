@@ -9,7 +9,6 @@ const proxyHelpersMock = vi.hoisted(() => {
       portKong: number;
       serviceRoleKey?: string;
       dashboardPassword?: string;
-      logflarePrivateAccessToken?: string;
     }>
   >();
   return {
@@ -358,31 +357,25 @@ describe('platform-proxy routes', () => {
     });
   });
 
-  describe('analytics proxy', () => {
-    it('rewrites endpoints/<name> → endpoints/query/<name> and injects X-API-KEY', async () => {
-      proxyHelpersMock.resolveInstance.mockResolvedValue({
-        portKong: MOCK_PORT,
-        logflarePrivateAccessToken: 'lpat-xyz',
-      });
-      proxyHelpersMock.proxyToKong.mockResolvedValue(OK_RESPONSE);
+  describe('analytics endpoints', () => {
+    const url = '/platform/projects/ref123/analytics/endpoints/usage.api-counts';
 
-      await app.inject({
-        method: 'GET',
-        url: '/platform/projects/ref123/analytics/endpoints/logs.all',
-        headers: { authorization: 'Bearer token' },
-      });
+    it('happy: a named endpoint reads as empty and is not forwarded to the project', async () => {
+      proxyHelpersMock.resolveInstance.mockResolvedValue({ portKong: MOCK_PORT });
+      for (const method of ['GET', 'POST'] as const) {
+        const res = await app.inject({ method, url, headers: { authorization: 'Bearer token' } });
+        expect(res.statusCode).toBe(200);
+        expect(res.json()).toEqual({ result: [] });
+      }
+      expect(proxyHelpersMock.proxyToKong).not.toHaveBeenCalled();
+    });
 
-      expect(proxyHelpersMock.proxyToKong).toHaveBeenCalledWith(
-        MOCK_PORT,
-        '/analytics/v1/api/endpoints/query/logs.all?project=default',
-        'GET',
-        expect.objectContaining({ 'x-api-key': 'lpat-xyz' }),
-        expect.any(Buffer),
+    it('sad: an unknown project is a 404, not an empty result', async () => {
+      proxyHelpersMock.resolveInstance.mockRejectedValue(
+        new proxyHelpersMock.ProxyProjectNotFoundError('ref123'),
       );
-      // Dashboard bearer must not leak upstream to Logflare.
-      // The toHaveBeenCalledWith above already proves calls[0] exists.
-      const headers = proxyHelpersMock.proxyToKong.mock.calls[0]![3] as Record<string, unknown>;
-      expect(headers.authorization).toBeUndefined();
+      const res = await app.inject({ method: 'GET', url });
+      expect(res.statusCode).toBe(404);
     });
   });
 });
