@@ -60,10 +60,11 @@ export interface ComposeTemplateInputs {
     password: string;
   };
   /**
-   * Writer login for this project's database in the telemetry store. When set,
-   * vector also sends logs and trace spans there (Studio's Logs page reads them).
+   * Writer login for this project's database in the telemetry store. Vector sends
+   * logs and trace spans there and nowhere else, so a stack cannot be written
+   * without it.
    */
-  telemetry?: VectorTelemetry;
+  telemetry: VectorTelemetry;
   /** Path to the vendored supabase template directory */
   templateDir: string;
   /** Output directory where the per-instance compose stack will live */
@@ -103,6 +104,8 @@ export async function renderInstanceEnv(inputs: ComposeTemplateInputs): Promise<
     DASHBOARD_PASSWORD: secrets.dashboardPassword,
     SECRET_KEY_BASE: secrets.secretKeyBase,
     VAULT_ENC_KEY: secrets.vaultEncKey,
+    // No service reads the LOGFLARE_* values since the analytics container was
+    // removed. Kept as dead values, like POOLER_PROXY_PORT_TRANSACTION below.
     LOGFLARE_PUBLIC_ACCESS_TOKEN: secrets.logflarePublicAccessToken,
     LOGFLARE_PRIVATE_ACCESS_TOKEN: secrets.logflarePrivateAccessToken,
     PG_META_CRYPTO_KEY: secrets.pgMetaCryptoKey,
@@ -243,17 +246,20 @@ export async function renderInstanceEnv(inputs: ComposeTemplateInputs): Promise<
 /**
  * Rewrite the vendored vanilla `vector.yml` for supastack's container naming.
  *
- * The upstream vector config routes docker logs to per-service Logflare sinks by
- * matching exact vanilla container names (`.appname == "supabase-auth"`, …). But
- * supastack runs each project's containers as `supastack-<ref>-<svc>-1`, so the
- * vanilla conditions NEVER match → every log event falls through unrouted and is
- * silently dropped before reaching Logflare (the whole self-hosted Logs Explorer
- * goes dark). This rewrites the route conditions to the ref-qualified names and
- * scopes the docker_logs source to this project's containers (each instance's
- * vector otherwise reads the entire docker host → cross-tenant ingest).
+ * The upstream vector config routes docker logs per service by matching exact
+ * vanilla container names (`.appname == "supabase-auth"`, …). But supastack runs
+ * each project's containers as `supastack-<ref>-<svc>-1`, so the vanilla
+ * conditions NEVER match → every log event falls through unrouted and is
+ * silently dropped (the Logs pages go dark). This rewrites the route conditions
+ * to the ref-qualified names and scopes the docker_logs source to this project's
+ * containers (each instance's vector otherwise reads the entire docker host →
+ * cross-tenant ingest).
  *
  * Throws if any expected vanilla condition is missing, or if any vanilla
  * `supabase-*` appname condition survives — a silent miss would re-break logging.
+ *
+ * The template has no sinks of its own: `telemetry` adds the two ClickHouse
+ * sinks, and a file rendered without it is not one vector can start with.
  */
 export function renderVectorConfig(
   content: string,

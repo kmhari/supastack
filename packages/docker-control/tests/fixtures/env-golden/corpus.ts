@@ -56,6 +56,8 @@ const base = (overrides: Partial<ComposeTemplateInputs> = {}): ComposeTemplateIn
   },
   secrets: { ...SECRETS },
   config: { enableSignup: true, jwtExpirySec: 3600 },
+  // not part of `.env`: it goes into vector.yml
+  telemetry: { endpoint: 'http://store:8123', database: 'p_x', user: 'p_x_w', password: 'pw' },
   templateDir: REAL_TEMPLATE_DIR,
   outDir: '/tmp/unused-by-renderInstanceEnv',
   ...overrides,

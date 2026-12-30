@@ -96,11 +96,14 @@ vi.mock('undici', () => ({
   }),
 }));
 
-const { probeMock, vaultMock, provisionDefaultsMock } = vi.hoisted(() => ({
+const WRITER = { endpoint: 'http://store:8123', database: 'p_x', user: 'p_x_w', password: 'pw' };
+const { probeMock, vaultMock, provisionDefaultsMock, storeMock } = vi.hoisted(() => ({
   probeMock: vi.fn(async () => ({ ok: true, isAuthClass: false, attempts: 1 })),
   vaultMock: vi.fn(async () => ({ ref: '', durationMs: 0 })),
   provisionDefaultsMock: vi.fn(async () => {}),
+  storeMock: vi.fn(),
 }));
+vi.mock('../../../src/services/telemetry-store.js', () => ({ ensureTelemetryStore: storeMock }));
 vi.mock('../../../src/services/pg-password-probe.js', () => ({
   probeAuthWithStoredPassword: probeMock,
 }));
@@ -173,6 +176,7 @@ describe('handleProvision', () => {
     vaultMock.mockClear();
     vaultMock.mockResolvedValue({ ref: '', durationMs: 0 });
     provisionDefaultsMock.mockClear();
+    storeMock.mockReset().mockResolvedValue(WRITER);
     instanceRow = freshRow();
     orgRow = { apex: 'example.test', name: 'demo' };
     process.env.SUPASTACK_APEX = 'example.test'; // feature 117 — apex from env
@@ -181,6 +185,8 @@ describe('handleProvision', () => {
   it('happy path: provisioning → running, calls each pipeline step', async () => {
     await handleProvision({ ref });
     expect(writeInstanceStackCalls).toHaveLength(1);
+    // the stack is written with the project's log store writer
+    expect(writeInstanceStackCalls[0]!.telemetry).toEqual(WRITER);
     expect(dockerCalls).toContain('composeUp');
     expect(dockerCalls).toContain('composeAllHealthy');
     expect(vaultMock).toHaveBeenCalled();
@@ -210,6 +216,17 @@ describe('handleProvision', () => {
     delete process.env.SUPASTACK_APEX;
     await expect(handleProvision({ ref })).rejects.toThrow(/SUPASTACK_APEX/);
     expect(statusUpdates.some((u) => u.status === 'failed')).toBe(true);
+  });
+
+  it('no log store (off, or down) → status=failed before any stack is written', async () => {
+    storeMock.mockResolvedValueOnce(null);
+    await expect(handleProvision({ ref })).rejects.toThrow(/telemetry store is not configured/);
+    storeMock.mockRejectedValueOnce(new Error('telemetry store: CREATE DATABASE IF failed'));
+    instanceRow = freshRow();
+    await expect(handleProvision({ ref })).rejects.toThrow(/CREATE DATABASE/);
+    expect(statusUpdates.filter((u) => u.status === 'failed')).toHaveLength(2);
+    expect(writeInstanceStackCalls).toHaveLength(0);
+    expect(dockerCalls).toHaveLength(0);
   });
 
   it('health timeout → status=failed + provisionError populated', async () => {

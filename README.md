@@ -30,7 +30,7 @@ Full comparison against vanilla self-hosting:
   [documented with reasoning](https://github.com/kmhari/supabase/blob/supastack-studio/SUPASTACK-PATCHES.md).
 - **Full project stacks** — each project gets the complete upstream Supabase
   container set (Postgres, GoTrue, PostgREST, Realtime, Storage, Edge
-  Functions, pg-meta, analytics, Kong), isolated and individually addressable
+  Functions, pg-meta, Kong), isolated and individually addressable
   at `https://<ref>.<apex>`.
 - **HTTPS everywhere** — one wildcard cert covers the dashboard, the API, MCP,
   and every project subdomain. Direct Postgres at `db.<ref>.<apex>:5432`

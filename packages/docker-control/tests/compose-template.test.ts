@@ -51,6 +51,7 @@ const baseInputs = (overrides: Partial<ComposeTemplateInputs> = {}): ComposeTemp
     minioRootPassword: 'MINIO0123456789',
   },
   config: { enableSignup: true, jwtExpirySec: 3600 },
+  telemetry: { endpoint: 'http://store:8123', database: 'p_x', user: 'p_x_w', password: 'pw' },
   templateDir,
   outDir: '/tmp/unused',
   ...overrides,
@@ -366,13 +367,24 @@ describe('renderVectorConfig — telemetry sinks', () => {
       expect(o).toMatch(new RegExp(`\\n  telemetry_${table}:\\n    type: remap`));
     }
     expect(o.match(/password: a{64}\n/g)).toHaveLength(2);
-    // appended inside the trailing sinks section, after the last upstream sink
-    expect(o.indexOf('telemetry_logs_out:')).toBeGreaterThan(o.indexOf('  logflare_kong:'));
+    // appended inside the trailing sinks section, and they are its only sinks
+    expect(o.indexOf('telemetry_logs_out:')).toBeGreaterThan(o.indexOf('\nsinks:\n'));
+    expect(o.slice(o.indexOf('\nsinks:\n')).match(/^ {2}\w+:$/gm)).toEqual([
+      '  telemetry_logs_out:',
+      '  telemetry_spans_out:',
+    ]);
     expect(o.endsWith('\n')).toBe(true);
   });
 
-  test('happy: without a store the file has no ClickHouse sink', async () => {
-    expect(renderVectorConfig(await template(), REF)).not.toContain('type: clickhouse');
+  test('happy: the template sends nothing to Logflare and reads no env var', async () => {
+    const t = await template();
+    expect(t).not.toMatch(/logflare|analytics:4000|\$\{/i);
+    // every log transform still reaches the store through telemetry_logs
+    for (const name of ['kong_logs', 'auth_logs', 'rest_logs', 'db_logs', 'storage_logs']) {
+      expect(t.slice(t.indexOf('  telemetry_logs:'), t.indexOf('  project_logs:'))).toContain(
+        `      - ${name}\n`,
+      );
+    }
   });
 
   test('sad: a value that could break out of its YAML line is refused', async () => {

@@ -34,9 +34,9 @@ drops its database and both logins.
   host to get the value; it never overwrites one).
 - `docker compose up -d` in `infra/` starts `clickhouse` and creates the
   `supastack-telemetry` network. A project's stack will not start without that network.
-- If the store is down or `CLICKHOUSE_PASSWORD` is unset when a project is provisioned,
-  the project still starts, without the two sinks. The worker logs
-  `telemetry store not ready; project gets no traces`.
+- This store is a project's only log store; the stack has no Logflare. If the store is
+  down or `CLICKHOUSE_PASSWORD` is unset when a project is provisioned, provisioning
+  fails with the reason in the project's error, and no stack is written.
 
 ## Using it
 

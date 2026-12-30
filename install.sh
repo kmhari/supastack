@@ -336,7 +336,6 @@ INSTANCE_IMAGES=(
   supabase/storage-api:v1.112.8
   supabase/edge-runtime:v1.82.0
   supabase/postgres-meta:v1.1.1
-  supabase/logflare:1.56.0
   kong/kong:3.9.5
   ghcr.io/imgproxy/imgproxy:v4.0.25
   timberio/vector:0.62.0-alpine
