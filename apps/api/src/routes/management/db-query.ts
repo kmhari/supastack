@@ -133,7 +133,13 @@ export const dbQueryRoutes: FastifyPluginAsync = async (app) => {
             );
             return res.rows;
           },
-          { readOnly: body.read_only === true, timeoutMs: null },
+          {
+            // a scoped token without database_write may only read, as upstream
+            readOnly:
+              body.read_only === true ||
+              (user.scope !== undefined && !user.scope.permissions.includes('database_write')),
+            timeoutMs: null,
+          },
         );
 
         const durationMs = Date.now() - startedAt;

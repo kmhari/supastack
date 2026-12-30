@@ -60,6 +60,7 @@ import { pgEdgeCertInternalRoutes } from './routes/pg-edge-cert-internal.js';
 import { platformCliLoginRoutes } from './routes/platform-cli-login.js';
 import { platformProxyRoutes } from './routes/platform-proxy.js';
 import { platformMiscRoutes } from './routes/platform-misc.js';
+import { permissionSpecRoutes } from './routes/permission-specs.js';
 import { platformReplicationRoutes } from './routes/platform-replication.js';
 import { platformLogSettingsRoutes } from './routes/platform-log-settings.js';
 import { v2AdvisorsRoutes } from './routes/v2-advisors.js';
@@ -242,6 +243,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(cors, corsOptions());
   await app.register(authPlugin);
   await app.register(rbacPlugin);
+  await app.register(permissionSpecRoutes); // /api/v{1,2}-json — before the routes it lists
 
   // Routes — public under /api/v1, internal endpoints at root
   await app.register(healthRoutes, { prefix: '/api/v1' });

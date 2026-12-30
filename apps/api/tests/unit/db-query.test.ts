@@ -167,6 +167,27 @@ describe('POST /v1/projects/:ref/database/query', () => {
     expect(receivedOpts).toMatchObject({ readOnly: true, timeoutMs: null });
   });
 
+  it('a scoped token runs read-only unless it holds database_write', async () => {
+    const readOnlyFor = async (scope?: { permissions: string[] }) => {
+      let opts: { readOnly?: boolean } = {};
+      perInstancePgMock.withPerInstancePg.mockImplementation(async (_ref, fn, o) => {
+        opts = o;
+        return fn({ query: async () => ({ rows: [] }) });
+      });
+      const user = { id: 'u1', email: 'a@b.c', role: 'owner' as const, scope };
+      const app = await buildApp({ user });
+      await app.inject({
+        method: 'POST',
+        url: `/v1/projects/${PROJ.ref}/database/query`,
+        payload: { query: 'SELECT 1' },
+      });
+      return opts.readOnly;
+    };
+    expect(await readOnlyFor({ permissions: ['database_read'] })).toBe(true);
+    expect(await readOnlyFor({ permissions: ['database_read', 'database_write'] })).toBe(false);
+    expect(await readOnlyFor(undefined)).toBe(false); // classic token or session
+  });
+
   it('returns 400 read_only_violation on SQLSTATE 25006', async () => {
     perInstancePgMock.withPerInstancePg.mockImplementation(async () => {
       const err = new Error('cannot execute INSERT in a read-only transaction') as Error & {

@@ -7,7 +7,7 @@
  * (instances, auth, etc.).
  */
 import type { FastifyInstance, FastifyPluginAsync, FastifyRequest } from 'fastify';
-import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import { Queue } from 'bullmq';
 import { Redis } from 'ioredis';
 import { db, emitWebhookEvent, schema } from '@supastack/db';
@@ -23,10 +23,20 @@ import {
   type InstanceState,
   type Role,
 } from '@supastack/shared';
-import { clampDataPlaneExp, mintApiToken, refuseTokenMintByToken } from '../services/api-tokens.js';
-import { authorizeInstanceOrg } from '../services/project-store.js';
+import {
+  clampDataPlaneExp,
+  mintApiToken,
+  refuseTokenMintByToken,
+  scopedTokenExpiry,
+} from '../services/api-tokens.js';
+import { scopeFromRow } from '../services/credential-scope.js';
+import { authorizeInstanceOrg, listProjectsForUser } from '../services/project-store.js';
 import { ALL_ENTITLEMENTS } from '../services/entitlements.js';
-import { FGA_ROLE, fgaPermissionsForRole } from '../services/fga-permissions.js';
+import {
+  FGA_PERMISSION_IDS,
+  FGA_ROLE,
+  fgaPermissionsForRole,
+} from '../services/fga-permissions.js';
 import { STUDIO_AUTH_CONFIG_DEFAULTS } from '../services/upstream-auth-config-defaults.js';
 import { revokeCredentialsOnMemberRemoval } from '../services/credential-revocation.js';
 import { createOrganizationWithOwner } from '../services/org-store.js';
@@ -477,7 +487,14 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
         expiresAt: schema.apiTokens.expiresAt,
       })
       .from(schema.apiTokens)
-      .where(and(eq(schema.apiTokens.userId, user.id), isNull(schema.apiTokens.revokedAt)))
+      .where(
+        and(
+          eq(schema.apiTokens.userId, user.id),
+          isNull(schema.apiTokens.revokedAt),
+          // scoped tokens have their own list below; Studio shows both together
+          isNull(schema.apiTokens.permissions),
+        ),
+      )
       .orderBy(desc(schema.apiTokens.createdAt));
     return reply.send(rows.map((r) => toAccessToken(r)));
   });
@@ -543,21 +560,34 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
     }
   });
 
+  // Scoped access tokens: an `api_tokens` row with `permissions` set. The rbac
+  // plugin holds such a token to its permissions, organizations and projects.
+  const scopedTokenColumns = () => ({
+    id: schema.apiTokens.id,
+    name: schema.apiTokens.label,
+    tokenAlias: schema.apiTokens.prefix,
+    createdAt: schema.apiTokens.createdAt,
+    lastUsedAt: schema.apiTokens.lastUsedAt,
+    expiresAt: schema.apiTokens.expiresAt,
+    permissions: schema.apiTokens.permissions,
+    organizationIds: schema.apiTokens.organizationIds,
+    projectRefs: schema.apiTokens.projectRefs,
+  });
+
   app.get('/platform/profile/scoped-access-tokens', async (req, reply) => {
     const user = app.requireAuth(req);
     const rows = await db()
-      .select({
-        id: schema.apiTokens.id,
-        name: schema.apiTokens.label,
-        tokenAlias: schema.apiTokens.prefix,
-        createdAt: schema.apiTokens.createdAt,
-        lastUsedAt: schema.apiTokens.lastUsedAt,
-        expiresAt: schema.apiTokens.expiresAt,
-      })
+      .select(scopedTokenColumns())
       .from(schema.apiTokens)
-      .where(and(eq(schema.apiTokens.userId, user.id), isNull(schema.apiTokens.revokedAt)))
+      .where(
+        and(
+          eq(schema.apiTokens.userId, user.id),
+          isNull(schema.apiTokens.revokedAt),
+          isNotNull(schema.apiTokens.permissions),
+        ),
+      )
       .orderBy(desc(schema.apiTokens.createdAt));
-    return reply.send({ tokens: rows.map((r) => toAccessToken(r)) });
+    return reply.send({ tokens: rows.map(toScopedToken) });
   });
 
   app.post('/platform/profile/scoped-access-tokens', async (req, reply) => {
@@ -565,24 +595,56 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
     refuseTokenMintByToken(user);
     const body = (req.body ?? {}) as {
       name?: string;
-      permissions?: string[];
-      organization_slugs?: string[];
-      project_refs?: string[];
+      permissions?: unknown;
+      organization_slugs?: unknown;
+      project_refs?: unknown;
+      expires_at?: string;
     };
+    const bad = (message: string) => reply.status(400).send({ message });
+    const strings = (v: unknown): v is string[] =>
+      Array.isArray(v) && v.every((x) => typeof x === 'string');
+
     const name = body.name?.trim() || 'Scoped token';
-    // Feature 122 SEC-081 (D8) — this endpoint does NOT apply token scoping.
-    // Rather than echo a narrowing it will not enforce (issuing a platform-wide
-    // PAT while confirming it is scoped), refuse any request that asks for one.
-    // Per-credential scoping is deferred to its own spec (research.md Q2, option B).
-    if (body.permissions?.length || body.organization_slugs?.length || body.project_refs?.length) {
-      return reply.status(400).send({
-        error:
-          'scoped tokens are not yet supported; omit permissions/organization_slugs/project_refs',
-      });
+    const permissions = body.permissions;
+    if (!strings(permissions) || permissions.some((id) => !FGA_PERMISSION_IDS.includes(id))) {
+      return bad('permissions must be a list of known permission ids');
     }
-    const { raw, id, prefix, expiresAt } = await mintApiToken(db(), user.id, name, 'studio');
+    const orgIds = body.organization_slugs ?? [];
+    const projectRefs = body.project_refs ?? [];
+    if (!strings(orgIds) || !strings(projectRefs)) {
+      return bad('organization_slugs and project_refs must be lists of strings');
+    }
+    // A token may name only organizations and projects its creator belongs to.
+    // A permission the creator's role lacks is allowed, as upstream: every
+    // request still checks the creator's current role.
+    const memberships = await db()
+      .select({ orgId: schema.organizationMembers.organizationId })
+      .from(schema.organizationMembers)
+      .where(eq(schema.organizationMembers.userId, user.id));
+    if (orgIds.some((id) => !memberships.some((m) => m.orgId === id))) {
+      return bad('organization_slugs names an organization you are not a member of');
+    }
+    if (projectRefs.length) {
+      const mine = await listProjectsForUser(user.id);
+      if (projectRefs.some((ref) => !mine.some((p) => p.ref === ref))) {
+        return bad('project_refs names a project you cannot access');
+      }
+    }
+    const expiresAt = scopedTokenExpiry(body.expires_at);
+    if (!expiresAt) return bad('expires_at must be a time in the future');
+
+    const row = {
+      permissions,
+      organizationIds: orgIds.length ? orgIds : null,
+      projectRefs: projectRefs.length ? projectRefs : null,
+    };
+    const { raw, id, prefix } = await mintApiToken(db(), user.id, name, 'studio', {
+      scope: scopeFromRow(row),
+      expiresAt,
+    });
     return reply.status(201).send({
-      ...toAccessToken({
+      ...toScopedToken({
+        ...row,
         id,
         name,
         tokenAlias: prefix,
@@ -590,10 +652,7 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
         lastUsedAt: null,
         expiresAt,
       }),
-      token: raw,
-      permissions: [],
-      organization_slugs: [],
-      project_refs: [],
+      token: raw, // shown once
     });
   });
 
@@ -603,29 +662,19 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
       const user = app.requireAuth(req);
       try {
         const [row] = await db()
-          .select({
-            id: schema.apiTokens.id,
-            name: schema.apiTokens.label,
-            tokenAlias: schema.apiTokens.prefix,
-            createdAt: schema.apiTokens.createdAt,
-            lastUsedAt: schema.apiTokens.lastUsedAt,
-          })
+          .select(scopedTokenColumns())
           .from(schema.apiTokens)
           .where(
             and(
               eq(schema.apiTokens.id, req.params.id),
               eq(schema.apiTokens.userId, user.id),
               isNull(schema.apiTokens.revokedAt),
+              isNotNull(schema.apiTokens.permissions),
             ),
           )
           .limit(1);
         if (!row) return reply.status(404).send({ error: 'not_found' });
-        return reply.send({
-          ...toAccessToken(row),
-          permissions: [],
-          organization_slugs: [],
-          project_refs: [],
-        });
+        return reply.send(toScopedToken(row));
       } catch {
         return reply.status(404).send({ error: 'not_found' });
       }
@@ -6079,6 +6128,32 @@ function toAccessToken(r: {
     created_at: r.createdAt.toISOString(),
     // Feature 122 (D5) — populate the field the Studio token page already renders
     // (was hardcoded null). null = grandfathered pre-122 token, no expiry yet.
+    expires_at: r.expiresAt?.toISOString() ?? null,
+    last_used_at: r.lastUsedAt?.toISOString() ?? null,
+  };
+}
+
+/** Upstream's scoped-token shape; `scope` is the narrowest list the token has. */
+function toScopedToken(r: {
+  id: string;
+  name: string;
+  tokenAlias: string | null;
+  createdAt: Date;
+  lastUsedAt: Date | null;
+  expiresAt: Date | null;
+  permissions: string[] | null;
+  organizationIds: string[] | null;
+  projectRefs: string[] | null;
+}) {
+  return {
+    id: r.id,
+    name: r.name,
+    token_alias: r.tokenAlias ?? '',
+    permissions: r.permissions ?? [],
+    scope: r.projectRefs ? 'project' : r.organizationIds ? 'organization' : 'user',
+    organization_slugs: r.organizationIds ?? [],
+    project_refs: r.projectRefs ?? [],
+    created_at: r.createdAt.toISOString(),
     expires_at: r.expiresAt?.toISOString() ?? null,
     last_used_at: r.lastUsedAt?.toISOString() ?? null,
   };

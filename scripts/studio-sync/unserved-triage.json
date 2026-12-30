@@ -39,11 +39,6 @@
     "paths": ["/v2/projects/{}/config", "/platform/integrations/github/connections/{}/config"]
   },
   {
-    "reason": "Feeds Studio`s own /api/scoped-access-token-permissions route, which is allowlisted for hosted mode (lib/hosted-api-allowlist.ts) and so IS live here. NOT a regression from any one sync: that route already fetched /api/v1-json and /api/v2-json, which we also do not serve, so the Scoped Access Tokens screen was already dead. Upstream asserts the route THROWS when this endpoint is unavailable, so there is no partial degradation to rely on. Closing the screen means serving all three, not just this one.",
-    "gate": "none — this one is genuinely broken, not gated.",
-    "paths": ["/platform/mcp-tools-permissions"]
-  },
-  {
     "reason": "Scoped OAuth app approvals and grants. Studio calls the first six, each behind a rollout flag; with the flag off the older AuthorizedApps screens render.",
     "gate": "useFlag(`enableScopedOAuthManage`) in components/interfaces/Organization/OAuthApps/OAuthApps.tsx:14 and routes/_app/account/apps.tsx:24; useFlag(`enableScopedOAuthConsent`) in routes/authorize.tsx:22 for preflight. The flag is off in OFF_FLAGS (apps/api/src/routes/studio-flags.ts); turning it on there makes these calls live.",
     "paths": [

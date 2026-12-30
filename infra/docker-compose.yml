@@ -445,6 +445,10 @@ services:
     image: kmhariharasudhan/supastack-studio-platform:${STUDIO_PLATFORM_VERSION:-latest}
     environment:
       SUPASTACK_APEX: ${SUPASTACK_APEX:?SUPASTACK_APEX required}
+      # Read at run time by Studio's server for the scoped-token permission map
+      # (/api/v1-json, /api/v2-json, /platform/mcp-tools-permissions). Unset, it
+      # fetches them from api.supabase.com and shows Cloud's endpoints.
+      NEXT_PUBLIC_API_DOMAIN: http://api:3001
     networks: [internal]
     restart: unless-stopped
     # Healthcheck is baked in the image: /dashboard/api/get-utc-time (upstream's
