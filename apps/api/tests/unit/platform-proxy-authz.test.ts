@@ -43,7 +43,6 @@ vi.mock('@supastack/crypto', () => ({
   decryptJson: () => ({
     serviceRoleKey: 'svc-key',
     dashboardPassword: 'dp',
-    logflarePrivateAccessToken: 'lpat',
   }),
 }));
 
