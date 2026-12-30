@@ -15,7 +15,6 @@ const TTL_MS = 60_000;
  *  - host equals the configured apex domain
  *  - host equals `api.<apex>` (Supabase CLI-compat management API)
  *  - host equals `<ref>.<apex>` (data plane) for any non-deleted instance
- *  - host equals `studio-<ref>.<apex>` (Studio UI) for any non-deleted instance
  *
  * Authentication: none. This endpoint is only reachable from inside the
  * Docker network (Caddy admin :2019 is also internal-only). If you expose
@@ -51,11 +50,11 @@ async function isAdmissible(domain: string): Promise<boolean> {
   // admissible whenever an apex is configured; no DB lookup needed.
   if (domain === `api.${apex}`) return true;
 
-  // <ref>.<apex> (data plane) or studio-<ref>.<apex> (Studio UI)
+  // <ref>.<apex> (data plane). Projects have no Studio host of their own.
   const suffix = `.${apex}`;
   if (!domain.endsWith(suffix)) return false;
   const left = domain.slice(0, -suffix.length);
-  const m = left.match(/^(?:studio-)?([a-z0-9]{20})$/);
+  const m = left.match(/^([a-z0-9]{20})$/);
   if (!m || !m[1]) return false;
   const ref = m[1];
 

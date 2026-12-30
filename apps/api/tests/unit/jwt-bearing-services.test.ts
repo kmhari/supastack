@@ -54,10 +54,15 @@ describe('JWT_BEARING_SERVICES', () => {
     }
   });
 
-  it('includes the four the old adopt route recreated AND the three it missed', () => {
+  it('includes the four the old adopt route recreated AND the two it missed', () => {
     expect([...JWT_BEARING_SERVICES].sort()).toEqual(
-      ['auth', 'functions', 'kong', 'realtime', 'rest', 'storage', 'studio'].sort(),
+      ['auth', 'functions', 'kong', 'realtime', 'rest', 'storage'].sort(),
     );
+  });
+
+  it('names no Studio: the template runs none per project', () => {
+    expect(readFileSync(TEMPLATE, 'utf8')).not.toMatch(/^ {2}studio:\s*$/m);
+    expect(JWT_BEARING_SERVICES as readonly string[]).not.toContain('studio');
   });
 });
 

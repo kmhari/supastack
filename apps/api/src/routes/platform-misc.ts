@@ -1784,7 +1784,6 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
         'functions',
         'analytics',
         'imgproxy',
-        'studio',
       ].map((name) => ({ name, status: svcStatus })),
     );
   });

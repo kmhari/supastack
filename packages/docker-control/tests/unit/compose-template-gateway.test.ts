@@ -46,7 +46,6 @@ const inputs = (gw?: typeof gateway): ComposeTemplateInputs => ({
     ...(gw ? { gateway: gw } : {}),
   },
   config: { enableSignup: true, jwtExpirySec: 3600 },
-  studioImage: 'studio:test',
   templateDir,
   outDir: '/tmp/unused',
 });

@@ -9,15 +9,14 @@ import { dirname, join } from 'node:path';
  * ~4 GB (hit on the shipfan.xyz fresh install). The list is HARDCODED in install.sh
  * (deliberate — pull-mode installs have no source checkout to read the
  * template from), so this test is the drift guard: it must equal exactly the
- * pins in infra/supabase-template/docker-compose.yml plus the STUDIO_IMAGE
- * default from infra/docker-compose.yml. Bump a pin → update install.sh.
+ * pins in infra/supabase-template/docker-compose.yml. Bump a pin → update
+ * install.sh.
  */
 const here = dirname(fileURLToPath(import.meta.url));
 const read = (rel: string) => readFileSync(join(here, '../..', rel), 'utf8');
 
 const installSh = read('install.sh');
 const template = read('infra/supabase-template/docker-compose.yml');
-const controlPlane = read('infra/docker-compose.yml');
 
 function installerImages(): string[] {
   const block = installSh.match(/INSTANCE_IMAGES=\(([^)]*)\)/);
@@ -29,11 +28,7 @@ function installerImages(): string[] {
 }
 
 function templateImages(): string[] {
-  const images = [...template.matchAll(/^\s+image:\s*(\S+)/gm)].map((m) => m[1]);
-  // ${STUDIO_IMAGE} resolves from the worker env default in the control-plane compose.
-  const studioDefault = controlPlane.match(/STUDIO_IMAGE:\s*\$\{STUDIO_IMAGE:-([^}]+)\}/);
-  if (!studioDefault) throw new Error('STUDIO_IMAGE default not found in infra/docker-compose.yml');
-  return images.map((img) => (img === '${STUDIO_IMAGE}' ? studioDefault[1] : img));
+  return [...template.matchAll(/^\s+image:\s*(\S+)/gm)].map((m) => m[1]);
 }
 
 describe('install.sh — per-project image prewarm', () => {
