@@ -57,6 +57,32 @@ describe.skipIf(!hasTestEnv)('/api/v1/cli/* helpers', () => {
     });
   });
 
+  describe('GET /api/v1/cli/profile.yaml', () => {
+    it('returns the same profile as a YAML mapping (what CLI v3 reads)', async () => {
+      const res = await app.inject({
+        method: 'GET',
+        url: '/api/v1/cli/profile.yaml',
+        headers: { authorization: `Bearer ${token}` },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.headers['content-type']).toMatch(/text\/plain/);
+      expect(res.body).toBe(
+        [
+          'name: supastack',
+          `api_url: https://api.${TEST_APEX}`,
+          `dashboard_url: https://${TEST_APEX}/dashboard`,
+          `project_host: ${TEST_APEX}`,
+          '',
+        ].join('\n'),
+      );
+    });
+
+    it('returns 401 without a token', async () => {
+      const res = await app.inject({ method: 'GET', url: '/api/v1/cli/profile.yaml' });
+      expect(res.statusCode).toBe(401);
+    });
+  });
+
   describe('POST /api/v1/cli/mint-token', () => {
     it('returns { token, label, prefix, id } where token matches the upstream CLI regex', async () => {
       const res = await app.inject({

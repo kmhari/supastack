@@ -1,7 +1,10 @@
 import { z } from 'zod';
 
 export const BackupListItemSchema = z.object({
-  id: z.string().uuid(),
+  // Numeric, as the Management API declares it (the CLI rejects anything else).
+  id: z.number().int(),
+  // The native id: what `restore-pitr` takes as `backup_id`.
+  backup_id: z.string().uuid(),
   inserted_at: z.string().datetime(),
   status: z.enum(['COMPLETED', 'MISSING', 'FAILED']),
   kind: z.literal('physical_backup'),

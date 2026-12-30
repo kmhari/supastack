@@ -43,6 +43,7 @@ export async function listBackupsForCli(ref: string): Promise<BackupsListRespons
   const rows = await db()
     .select({
       id: schema.backups.id,
+      seq: schema.backups.seq,
       insertedAt: schema.backups.startedAt,
       status: schema.backups.status,
       sizeBytes: schema.backups.sizeBytes,
@@ -61,7 +62,8 @@ export async function listBackupsForCli(ref: string): Promise<BackupsListRespons
 
   return {
     backups: rows.map((r) => ({
-      id: r.id,
+      id: Number(r.seq ?? 0),
+      backup_id: r.id,
       inserted_at: r.insertedAt.toISOString(),
       status: r.status === 'completed' ? 'COMPLETED' : r.status === 'failed' ? 'FAILED' : 'MISSING',
       kind: 'physical_backup',
@@ -83,7 +85,8 @@ export async function listBackupsForCli(ref: string): Promise<BackupsListRespons
  * id (`BackupsResponse.backups[].id: number`); the native id is a uuid. We expose
  * the `seq` surrogate (migration 0019) as the studio id and resolve it back to the
  * uuid on restore. These adapters emit the vendored-Studio Cloud shape — distinct
- * from `listBackupsForCli` (the snake_case `/v1` CLI shape, uuid id; unchanged).
+ * from `listBackupsForCli` (the snake_case `/v1` CLI shape: the same numeric id,
+ * with the uuid alongside as `backup_id`).
  */
 export interface PlatformBackupsResponse {
   region: string;

@@ -42,8 +42,48 @@ vi.mock('@supastack/crypto', () => ({
   loadMasterKey: () => Buffer.alloc(32),
 }));
 
-const { listBackupsForPlatform, resolveBackupSeq, hashRefToInt } =
+const { listBackupsForCli, listBackupsForPlatform, resolveBackupSeq, hashRefToInt } =
   await import('../../src/services/backups-mgmt-service.js');
+
+describe('listBackupsForCli — /v1 shape the supabase CLI validates', () => {
+  const uuid = '3f2c1b9a-7d4e-4c1a-9b6f-0a1b2c3d4e5f';
+  const t = new Date('2026-06-03T22:33:36.852Z');
+
+  it('happy: id is the numeric seq, the uuid rides along as backup_id', async () => {
+    fixtures.listRows = [
+      { id: uuid, seq: 42, insertedAt: t, status: 'completed', sizeBytes: 1024 },
+    ] as never;
+    const res = await listBackupsForCli('a'.repeat(20));
+    expect(res.backups).toEqual([
+      {
+        id: 42,
+        backup_id: uuid,
+        inserted_at: t.toISOString(),
+        status: 'COMPLETED',
+        kind: 'physical_backup',
+        is_physical_backup: true,
+        size_bytes: 1024,
+      },
+    ]);
+    expect(res.physical_backup_data.latest_physical_backup_date_at).toBe(t.toISOString());
+  });
+
+  it('sad: a failed backup is listed as FAILED and never counts as a restore point', async () => {
+    fixtures.listRows = [
+      { id: uuid, seq: 7, insertedAt: t, status: 'failed', sizeBytes: null },
+    ] as never;
+    const res = await listBackupsForCli('a'.repeat(20));
+    expect(res.backups[0]).toMatchObject({ id: 7, status: 'FAILED', size_bytes: null });
+    expect(res.physical_backup_data.latest_physical_backup_date_at).toBeNull();
+  });
+
+  it('sad: no backups → an empty list, still with the wrapper fields', async () => {
+    fixtures.listRows = [];
+    const res = await listBackupsForCli('a'.repeat(20));
+    expect(res.backups).toEqual([]);
+    expect(res).toMatchObject({ region: 'local', pitr_enabled: false, walg_enabled: false });
+  });
+});
 
 describe('listBackupsForPlatform — Studio Cloud shape (feature 086 US6)', () => {
   beforeEach(() => {

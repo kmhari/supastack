@@ -20,22 +20,26 @@ This guide walks through the setup, the day-to-day flow, the known wrinkles, and
 
 ### 1. Save the supastack profile snippet
 
-Supastack exposes a profile snippet at `https://<apex>/api/v1/cli/profile.toml` (you can also click "Connect CLI" in the dashboard to get the same content). Drop it under `~/.supabase/profiles/`:
+Supastack exposes a profile snippet at `https://<apex>/api/v1/cli/profile.yaml` (you can also click "Connect CLI" in the dashboard to get the same content). Drop it under `~/.supabase/profiles/`:
 
 ```bash
 mkdir -p ~/.supabase/profiles
-curl -fsSL https://<apex>/api/v1/cli/profile.toml > ~/.supabase/profiles/supastack.toml
-cat ~/.supabase/profiles/supastack.toml
+curl -fsSL https://<apex>/api/v1/cli/profile.yaml > ~/.supabase/profiles/supastack.yaml
+cat ~/.supabase/profiles/supastack.yaml
 ```
 
 You should see something like:
 
-```toml
-name          = "supastack"
-api_url       = "https://api.<apex>"
-dashboard_url = "https://<apex>/dashboard"
-project_host  = "<apex>"
+```yaml
+name: supastack
+api_url: https://api.<apex>
+dashboard_url: https://<apex>/dashboard
+project_host: <apex>
 ```
+
+The profile is YAML because supabase CLI v3 reads no other format (a TOML profile fails with
+`ProfileLoadError: expected a YAML mapping`). CLI v2 took TOML; that form is still served at
+`/api/v1/cli/profile.toml`.
 
 ### 2. Mint a personal access token (PAT)
 
@@ -46,7 +50,7 @@ Alternatively, skip manual minting entirely: `supabase login` without `--token` 
 ### 3. Log in
 
 ```bash
-supabase login --profile ~/.supabase/profiles/supastack.toml --token <paste-the-PAT-here>
+supabase login --profile ~/.supabase/profiles/supastack.yaml --token <paste-the-PAT-here>
 ```
 
 Plain `supabase login` (no `--token`) also works: it opens your browser to the
@@ -59,17 +63,17 @@ You'll see:
 You are now logged in. Happy coding!
 ```
 
-This stores the PAT in your OS keyring keyed by the profile name `supastack`. From now on, commands run with `--profile ~/.supabase/profiles/supastack.toml` pick up the token automatically — you don't need to set `SUPABASE_ACCESS_TOKEN` or pass `--token` again.
+This stores the PAT in your OS keyring keyed by the profile name `supastack`. From now on, commands run with `--profile ~/.supabase/profiles/supastack.yaml` pick up the token automatically — you don't need to set `SUPABASE_ACCESS_TOKEN` or pass `--token` again.
 
 ### 4. (Optional) Skip `--profile` on every command
 
-By default the CLI's `--profile` flag is set to the literal string `"supabase"` (the cloud profile), and that default _wins_ even if you've written a path into `~/.supabase/profile`. So every command you run against supastack needs `--profile ~/.supabase/profiles/supastack.toml` somewhere.
+By default the CLI's `--profile` flag is set to the literal string `"supabase"` (the cloud profile), and that default _wins_ even if you've written a path into `~/.supabase/profile`. So every command you run against supastack needs `--profile ~/.supabase/profiles/supastack.yaml` somewhere.
 
 There's a way to skip that. The CLI auto-binds every flag to a `SUPABASE_<NAME>` environment variable via Cobra's automatic-env feature. Set the env var once in your shell rc:
 
 ```bash
 # ~/.zshrc or ~/.bashrc
-export SUPABASE_PROFILE="$HOME/.supabase/profiles/supastack.toml"
+export SUPABASE_PROFILE="$HOME/.supabase/profiles/supastack.yaml"
 ```
 
 After that, plain `supabase <whatever>` uses supastack without any flag. `supabase --profile supabase <whatever>` (or any other explicit `--profile`) still overrides if you want to hit cloud or another deployment.
@@ -225,8 +229,8 @@ supabase link --project-ref <ref> --debug 2>&1 | grep -i 'profile\|http get'
 
 If you see `Using profile: supabase (supabase.co)` and `HTTP GET: https://api.supabase.com/...`, fix it by either:
 
-- adding `--profile ~/.supabase/profiles/supastack.toml` to the command, or
-- setting `export SUPABASE_PROFILE="$HOME/.supabase/profiles/supastack.toml"` in your shell rc (see step 4 above).
+- adding `--profile ~/.supabase/profiles/supastack.yaml` to the command, or
+- setting `export SUPABASE_PROFILE="$HOME/.supabase/profiles/supastack.yaml"` in your shell rc (see step 4 above).
 
 The correct debug output looks like `Using profile: supastack (<apex>)`.
 
@@ -301,7 +305,7 @@ For operators after a fresh deploy or upgrade, two runbook items confirm the CLI
 # deployment).
 export SUPASTACK_APEX=<your-apex>
 export SUPABASE_ACCESS_TOKEN=<your-PAT>
-export SUPABASE_PROFILE=$HOME/.supabase/profiles/supastack.toml
+export SUPABASE_PROFILE=$HOME/.supabase/profiles/supastack.yaml
 export REF=<letters-only-project-ref>
 
 LOG=/tmp/supastack-quickstart.log
