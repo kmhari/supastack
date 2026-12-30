@@ -84,3 +84,41 @@ from the web console. Existing tokens keep working for everything else.
 
 Backup download links are signed for one project and one backup; a link
 can't be reused with another project's ref.
+
+## Scoped access tokens
+
+Studio's Access Tokens page (Account → Access Tokens) creates **scoped**
+tokens: you pick the permissions, and optionally the organizations or projects
+the token may touch. A token made the old way ("legacy" in Studio, or by
+`supabase login`) still has everything its user has.
+
+A scoped token starts with `sbp_fc`. Use it like any token:
+`SUPABASE_ACCESS_TOKEN=sbp_fc… supabase …`, `supabase login --token`, or
+`Authorization: Bearer sbp_fc…` against the Management API.
+
+What a scoped token can do:
+
+| Request                                                  | Answer                                     |
+| -------------------------------------------------------- | ------------------------------------------ |
+| `/v1` or `/v2` route, token holds the route's permission | allowed, if the user's role also allows it |
+| `/v1` or `/v2` route, permission missing                 | 403, naming the permission                 |
+| A project outside the token's organizations/projects     | 404, same as an unknown project            |
+| A route with no permission mapping                       | 403                                        |
+| Anything under `/platform` or `/api/v1` (the dashboard)  | 403                                        |
+
+- Every request checks **both** the token's limits and its user's current role
+  in the project's org. A token never has more than its user; when the user
+  loses access, so does the token.
+- The route-to-permission map is upstream's
+  (`apps/api/src/services/fga-requirements.ts`). Routes upstream gives no
+  permission (for example `GET /v1/profile`) are closed to scoped tokens.
+  `GET /api/v1-json` and `GET /api/v2-json` on the api list the routes a scoped
+  token can reach and the permission each needs; Studio's form reads them.
+- SQL through `POST /v1/projects/<ref>/database/query` runs read-only unless
+  the token holds **Database** read-write.
+- Expiry: the time picked in the form, capped at `PAT_ABSOLUTE_MAX_DAYS`
+  (365); with none given, `PAT_STUDIO_MAX_DAYS` (90).
+- A token can name only organizations and projects its creator belongs to.
+- The hosted MCP server (`mcp.<apex>/mcp`) signs users in through the browser
+  and does not take access tokens, so a scoped token is not used there.
+  Studio's form lists no MCP tools per permission for that reason.

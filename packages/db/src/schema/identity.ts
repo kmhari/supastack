@@ -125,6 +125,11 @@ export const apiTokens = pgTable('api_tokens', {
   // working until the announced FR-013 backfill sets it); non-NULL tokens are
   // subject to both this bound and idle expiry in the auth validation query.
   expiresAt: timestamp('expires_at', { withTimezone: true }),
+  // Scoped tokens (migration 0033). `permissions` NULL = a classic token.
+  // Both lists NULL on a scoped token = any org or project of its user.
+  permissions: text('permissions').array(),
+  organizationIds: text('organization_ids').array(),
+  projectRefs: text('project_refs').array(),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 });
 

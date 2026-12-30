@@ -22,7 +22,7 @@ personalized guides (pre-filled with your domain) at `https://<apex>/docs`.
 | [domain-change.md](./domain-change.md)                                 | Moving a running install to a new apex domain: certificates, project URLs, database hosts, checks.                 |
 | [vm-reset.md](./vm-reset.md)                                           | Wiping a VM to a clean pre-setup state and re-running setup.                                                       |
 | [host-hardening.md](./host-hardening.md)                               | Optional Ubuntu security/compliance tooling for the host (not installed by supastack).                             |
-| [access-control.md](./access-control.md)                               | Org roles checked in the project's own org; installation admins (admin console, backup store, TLS); PAT rules.     |
+| [access-control.md](./access-control.md)                               | Org roles checked in the project's own org; installation admins (admin console, backup store, TLS); access tokens. |
 | [api-token-expiry.md](./api-token-expiry.md)                           | PAT lifetime model, the `Sunset` header, and the grace-window backfill runbook.                                    |
 | [dashboard-mfa.md](./dashboard-mfa.md)                                 | Two-factor sign-in for dashboard accounts: what the api enforces, recovery codes, resetting a locked-out operator. |
 | [health-advisor-and-log-volume.md](./health-advisor-and-log-volume.md) | Advisors > Health checks and their thresholds; the errors-only log mode, how it is applied and its limits.         |

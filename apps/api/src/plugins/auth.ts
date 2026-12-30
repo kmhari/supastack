@@ -17,7 +17,7 @@ import {
   PAT_SUNSET_WARN_DAYS,
   idleExpiryEnforced,
 } from '../services/api-tokens.js';
-import type { CredentialScope } from '../services/credential-scope.js';
+import { scopeFromRow, type CredentialScope } from '../services/credential-scope.js';
 import { hasVerifiedMfaFactor } from '../services/mfa-factors.js';
 import { isFirstPartyOnlySurface } from './surface.js';
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
@@ -115,6 +115,9 @@ export const authPlugin: FastifyPluginAsync = fp(async function authPlugin(app) 
           userId: schema.apiTokens.userId,
           email: schema.users.email,
           expiresAt: schema.apiTokens.expiresAt,
+          permissions: schema.apiTokens.permissions,
+          organizationIds: schema.apiTokens.organizationIds,
+          projectRefs: schema.apiTokens.projectRefs,
         })
         .from(schema.apiTokens)
         .innerJoin(schema.users, eq(schema.users.id, schema.apiTokens.userId))
@@ -135,6 +138,8 @@ export const authPlugin: FastifyPluginAsync = fp(async function authPlugin(app) 
           email: rows[0].email,
           role: await resolveRole(rows[0].userId),
           tokenId: rows[0].tokenId,
+          // a scoped token carries its limits; the rbac plugin holds it to them
+          scope: scopeFromRow(rows[0]),
         };
         // FR-013 (D5) — announce impending expiry to the population that breaks
         // (CLI / unattended automation never open the dashboard). RFC 8594 Sunset.

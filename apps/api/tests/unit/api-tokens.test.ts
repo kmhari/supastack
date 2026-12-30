@@ -31,6 +31,26 @@ describe('mintApiToken format', () => {
     expect(raw.length).toBe(44); // sbp_ (4) + 40 hex chars
   });
 
+  it('a scoped token starts sbp_fc and still has the form the CLI accepts', async () => {
+    const { generateRawToken } = await import('../../src/services/api-tokens.js');
+    const raw = generateRawToken(true);
+    expect(raw.startsWith('sbp_fc')).toBe(true);
+    expect(raw).toMatch(PAT_FORMAT_REGEX);
+  });
+
+  it('scopedTokenExpiry: default, honoured, capped, and refused', async () => {
+    const { scopedTokenExpiry } = await import('../../src/services/api-tokens.js');
+    const now = new Date('2026-01-01T00:00:00Z');
+    const inDays = (n: number) => new Date(now.getTime() + n * 86_400_000);
+    expect(scopedTokenExpiry(undefined, now)).toEqual(inDays(PAT_STUDIO_MAX_DAYS));
+    expect(scopedTokenExpiry(inDays(7).toISOString(), now)).toEqual(inDays(7));
+    expect(scopedTokenExpiry(inDays(9999).toISOString(), now)).toEqual(
+      inDays(PAT_ABSOLUTE_MAX_DAYS),
+    );
+    expect(scopedTokenExpiry(inDays(-1).toISOString(), now)).toBeNull();
+    expect(scopedTokenExpiry('not a date', now)).toBeNull();
+  });
+
   it('generateRawToken produces distinct tokens across calls', async () => {
     const { generateRawToken } = await import('../../src/services/api-tokens.js');
     const a = generateRawToken();

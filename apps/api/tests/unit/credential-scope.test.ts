@@ -15,6 +15,7 @@ import {
   orgInScope,
   projectInScope,
   requiredPermissions,
+  scopeFromRow,
   type CredentialScope,
 } from '../../src/services/credential-scope.js';
 
@@ -114,6 +115,20 @@ describe('route to permission ids', () => {
     expect(holdsPermissions({ permissions: ['a', 'b'] }, groups)).toBe(true);
     expect(holdsPermissions({ permissions: ['a'] }, groups)).toBe(false);
     expect(holdsPermissions({ permissions: [] }, groups)).toBe(false);
+  });
+});
+
+describe('scope stored on a token row', () => {
+  it('a classic token (no permissions) has none; a scoped one keeps only the lists it has', () => {
+    expect(
+      scopeFromRow({ permissions: null, organizationIds: null, projectRefs: null }),
+    ).toBeUndefined();
+    expect(scopeFromRow({ permissions: [], organizationIds: null, projectRefs: null })).toEqual({
+      permissions: [],
+    });
+    expect(
+      scopeFromRow({ permissions: ['projects_read'], organizationIds: [ORG_A], projectRefs: null }),
+    ).toEqual({ permissions: ['projects_read'], organizationIds: [ORG_A] });
   });
 });
 

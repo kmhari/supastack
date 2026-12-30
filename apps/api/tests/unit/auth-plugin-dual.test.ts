@@ -28,8 +28,17 @@ userStore.set('user-active', { email: 'a@b.c', role: 'owner' });
 // user-inactive: NOT in userStore → org_members join fails → reject
 
 // PAT store
-const patStore = new Map<string, { userId: string; tokenId: string }>();
+const patStore = new Map<
+  string,
+  { userId: string; tokenId: string; permissions?: string[]; projectRefs?: string[] }
+>();
 patStore.set('sbp_' + 'a'.repeat(40), { userId: 'user-active', tokenId: 'tok-1' });
+patStore.set('sbp_fc' + 'b'.repeat(38), {
+  userId: 'user-active',
+  tokenId: 'tok-scoped',
+  permissions: ['projects_read'],
+  projectRefs: ['projaaaaaaaaaaaaaaaa'],
+});
 
 vi.mock('@supastack/db', () => {
   // Feature 084 rewrote the auth plugin into TWO drizzle chains:
@@ -46,7 +55,14 @@ vi.mock('@supastack/db', () => {
         if (Buffer.compare(sha, _lastPatSha) === 0) {
           const u = userStore.get(val.userId);
           return u
-            ? { tokenId: val.tokenId, userId: val.userId, email: u.email, role: u.role }
+            ? {
+                tokenId: val.tokenId,
+                userId: val.userId,
+                email: u.email,
+                role: u.role,
+                permissions: val.permissions ?? null,
+                projectRefs: val.projectRefs ?? null,
+              }
             : null;
         }
       }
@@ -62,7 +78,16 @@ vi.mock('@supastack/db', () => {
     const u = await findUser();
     if (!u) return [];
     return _lastLookupKind === 'pat'
-      ? [{ tokenId: u.tokenId, userId: u.userId, email: u.email }]
+      ? [
+          {
+            tokenId: u.tokenId,
+            userId: u.userId,
+            email: u.email,
+            permissions: 'permissions' in u ? u.permissions : null,
+            organizationIds: null,
+            projectRefs: 'projectRefs' in u ? u.projectRefs : null,
+          },
+        ]
       : [{ id: u.userId, email: u.email }];
   };
   const roleRows = async () => {
@@ -187,6 +212,25 @@ describe('auth plugin — dual-credential', () => {
     expect(res.statusCode).toBe(200);
     expect(res.json().user.id).toBe('user-active');
     expect(res.json().user.tokenId).toBe('tok-1');
+    expect(res.json().user.scope).toBeUndefined(); // a classic token has no limits
+  });
+
+  it('a scoped PAT resolves its user with the limits stored on the token', async () => {
+    const app = await buildApp();
+    const pat = 'sbp_fc' + 'b'.repeat(38);
+    _lastLookupKind = 'pat';
+    _lastPatSha = sha256(pat);
+    const res = await app.inject({
+      method: 'GET',
+      url: '/probe',
+      headers: { authorization: `Bearer ${pat}` },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().user.tokenId).toBe('tok-scoped');
+    expect(res.json().user.scope).toEqual({
+      permissions: ['projects_read'],
+      projectRefs: ['projaaaaaaaaaaaaaaaa'],
+    });
   });
 
   it('valid OAuth JWT resolves user on /v1 (no tokenId; oauthClientId+jti set)', async () => {

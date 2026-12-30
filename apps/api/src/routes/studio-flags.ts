@@ -84,7 +84,6 @@ const OFF_FLAGS = [
   'projectCreationRestrictedRegions',
   'projectNeedsSecuring',
   'resendDashboardIntegrationEnabled',
-  'scopedPAT',
   'showApiKeysLastUsed',
   'showDiskIOBurstBalanceChart',
   'showMemoryCommitmentChart',
@@ -120,6 +119,9 @@ export const STUDIO_FLAGS: Readonly<Record<string, FlagValue>> = {
   platformWebhooks: true,
   // served by routes/v2-advisors.ts
   healthAdvisor: true,
+  // scoped access tokens: /platform/profile/scoped-access-tokens, held to their
+  // limits by plugins/rbac.ts; the form's endpoint list comes from routes/permission-specs.ts
+  scopedPAT: true,
   // served by routes/platform-telemetry.ts; users still opt in to the Trace tab under
   // Feature previews. otelUnifiedLogs is Studio's default, stated because the tab needs it.
   enableTracesWaterfall: true,

@@ -3,6 +3,7 @@ import { errors } from '@supastack/shared';
 import type { ExtractTablesWithRelations } from 'drizzle-orm';
 import type { NodePgDatabase, NodePgTransaction } from 'drizzle-orm/node-postgres';
 import { createHash, randomBytes } from 'node:crypto';
+import type { CredentialScope } from './credential-scope.js';
 
 type Schema = typeof schema;
 /** Accepts either the global db() or a transactional client. */
@@ -30,8 +31,12 @@ const TOKEN_PREFIX_LENGTH = 12; // `sbp_` (4) + 8 hex
  * Generate the raw plaintext PAT. Pure function — exported for unit tests
  * that don't want to touch the DB.
  */
-export function generateRawToken(): string {
-  return `sbp_${randomBytes(TOKEN_ENTROPY_BYTES).toString('hex')}`;
+export function generateRawToken(scoped = false): string {
+  // A scoped token starts `sbp_fc`, as upstream's do. "fc" is hex, so the
+  // token still has the 40-hex form the CLI checks for.
+  return scoped
+    ? `sbp_fc${randomBytes(TOKEN_ENTROPY_BYTES - 1).toString('hex')}`
+    : `sbp_${randomBytes(TOKEN_ENTROPY_BYTES).toString('hex')}`;
 }
 
 /**
@@ -120,19 +125,38 @@ export function refuseTokenMintByToken(user: { tokenId?: string }): void {
   }
 }
 
+/**
+ * Expiry for a scoped token: the requested time, capped at the absolute
+ * maximum; none requested = the Studio default. Null = not a future time.
+ */
+export function scopedTokenExpiry(requested: string | undefined, now = new Date()): Date | null {
+  if (requested === undefined) return patExpiryFor('studio', now);
+  const at = new Date(requested);
+  if (Number.isNaN(at.getTime()) || at.getTime() <= now.getTime()) return null;
+  const max = patExpiryFor('manual', now);
+  return at.getTime() > max.getTime() ? max : at;
+}
+
 export async function mintApiToken(
   tx: Inserter,
   userId: string,
   label: string,
   source: 'manual' | 'cli' | 'studio' = 'manual',
+  /** `scope` makes it a scoped token; `expiresAt` replaces the default for `source`. */
+  opts: { scope?: CredentialScope; expiresAt?: Date } = {},
 ): Promise<{ raw: string; id: string; prefix: string; expiresAt: Date }> {
-  const raw = generateRawToken();
+  const raw = generateRawToken(opts.scope !== undefined);
   const prefix = formatTokenPrefix(raw);
   const sha256 = createHash('sha256').update(raw, 'utf8').digest();
-  const expiresAt = patExpiryFor(source);
+  const expiresAt = opts.expiresAt ?? patExpiryFor(source);
+  const scope = opts.scope && {
+    permissions: [...opts.scope.permissions],
+    organizationIds: opts.scope.organizationIds ? [...opts.scope.organizationIds] : null,
+    projectRefs: opts.scope.projectRefs ? [...opts.scope.projectRefs] : null,
+  };
   const [row] = await tx
     .insert(schema.apiTokens)
-    .values({ userId, tokenSha256: sha256, label, prefix, source, expiresAt })
+    .values({ userId, tokenSha256: sha256, label, prefix, source, expiresAt, ...scope })
     .returning({ id: schema.apiTokens.id });
   return { raw, id: row!.id, prefix, expiresAt };
 }

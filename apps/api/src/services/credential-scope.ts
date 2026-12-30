@@ -17,6 +17,20 @@ export interface CredentialScope {
   projectRefs?: readonly string[];
 }
 
+/** The scope stored on an `api_tokens` row; undefined for a classic token. */
+export function scopeFromRow(row: {
+  permissions: string[] | null;
+  organizationIds: string[] | null;
+  projectRefs: string[] | null;
+}): CredentialScope | undefined {
+  if (!row.permissions) return undefined;
+  return {
+    permissions: row.permissions,
+    ...(row.organizationIds ? { organizationIds: row.organizationIds } : {}),
+    ...(row.projectRefs ? { projectRefs: row.projectRefs } : {}),
+  };
+}
+
 /** A caller needs every id of at least one group. */
 type Groups = readonly (readonly string[])[];
 
