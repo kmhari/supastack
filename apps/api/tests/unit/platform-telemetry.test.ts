@@ -159,6 +159,63 @@ describe('logs.all.otel', () => {
   });
 });
 
+describe('GET|POST /v1/projects/:ref/analytics/endpoints/logs', () => {
+  const V1_LOGS = `/v1/projects/${REF}/analytics/endpoints/logs`;
+  // the query the MCP `get_logs`/`query_logs` tools send for the api service
+  const sql = "select id, timestamp, event_message from logs where source = 'edge_logs' limit 100";
+
+  it("happy: GET runs the SQL as the project's reader and answers { result }", async () => {
+    answer([{ id: 'a' }]);
+    const res = await app.inject({
+      method: 'GET',
+      url: V1_LOGS,
+      query: { sql, iso_timestamp_start: '2026-12-28T06:00:00.000Z' },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ result: [{ id: 'a' }] });
+    const { url, headers } = sent();
+    expect(sent().sql).toBe(sql);
+    expect(url.searchParams.get('database')).toBe(`p_${REF}`);
+    expect(headers['X-ClickHouse-User']).toBe(`p_${REF}_r`);
+  });
+
+  it('happy: POST answers 200, as the Management API declares', async () => {
+    const res = await app.inject({ method: 'POST', url: V1_LOGS, payload: { sql } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ result: [] });
+  });
+
+  it('sad: no SQL is a 400, a refused query a 400, a project with no store a 503', async () => {
+    expect((await app.inject({ method: 'GET', url: V1_LOGS })).statusCode).toBe(400);
+    expect(store).not.toHaveBeenCalled();
+    refuse(400, '62', 'Code: 62. DB::Exception: Syntax error');
+    const bad = await app.inject({ method: 'GET', url: V1_LOGS, query: { sql: 'SELEC 1' } });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json().error.message).toContain('Syntax error');
+    refuse(403, '516', 'Code: 516. Authentication failed');
+    expect((await app.inject({ method: 'GET', url: V1_LOGS, query: { sql } })).statusCode).toBe(
+      503,
+    );
+  });
+
+  it('sad: no session is a 401, another organization a 403, an unknown project a 404', async () => {
+    auth = 'anonymous';
+    expect((await app.inject({ method: 'GET', url: V1_LOGS, query: { sql } })).statusCode).toBe(
+      401,
+    );
+    auth = 'outsider';
+    expect((await app.inject({ method: 'GET', url: V1_LOGS, query: { sql } })).statusCode).toBe(
+      403,
+    );
+    auth = 'member';
+    h.project = null;
+    expect((await app.inject({ method: 'GET', url: V1_LOGS, query: { sql } })).statusCode).toBe(
+      404,
+    );
+    expect(store).not.toHaveBeenCalled();
+  });
+});
+
 describe('GET /v2/projects/:ref/analytics/traces/:trace_id', () => {
   const row = {
     span_id: '6be5e6b5ac501448',

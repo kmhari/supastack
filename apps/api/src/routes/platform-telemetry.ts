@@ -3,13 +3,21 @@
  *
  *   GET|POST /platform/projects/:ref/analytics/endpoints/logs.all.otel
  *     Runs Studio's ClickHouse SQL over the project's `logs` table.
+ *   GET|POST /v1/projects/:ref/analytics/endpoints/logs
+ *     The same query through the Management API (`v1-get-project-logs`,
+ *     `v1-post-project-logs`) — what the MCP `query_logs` tool calls.
  *   GET /v2/projects/:ref/analytics/traces/:trace_id
  *     The spans of one trace, for the Trace tab (`enableTracesWaterfall` flag).
  */
 import { db, schema } from '@supastack/db';
 import { errors } from '@supastack/shared';
 import { eq } from 'drizzle-orm';
-import type { FastifyInstance, FastifyPluginAsync, FastifyRequest } from 'fastify';
+import type {
+  FastifyInstance,
+  FastifyPluginAsync,
+  FastifyRequest,
+  RouteHandlerMethod,
+} from 'fastify';
 import { z } from 'zod';
 import {
   queryTelemetry,
@@ -68,40 +76,44 @@ async function authorizeProjectRead(
 }
 
 export const platformTelemetryRoutes: FastifyPluginAsync = async (app) => {
-  app.route<{ Params: { ref: string } }>({
-    method: ['GET', 'POST'],
-    url: '/platform/projects/:ref/analytics/endpoints/logs.all.otel',
-    handler: async (req, reply) => {
-      const { ref } = req.params;
-      await authorizeProjectRead(app, req, ref);
-      const parsed = LogsQuery.safeParse((req.method === 'GET' ? req.query : req.body) ?? {});
-      // Studio reads `error` from the body, and `message` when the status is not 2xx
-      const fail = (status: number, message: string) =>
-        reply.status(status).send({
-          message,
-          error: { code: status, errors: [], message, status: 'ERROR' },
-        });
-      if (!parsed.success) {
-        return fail(400, 'expected { sql, iso_timestamp_start?, iso_timestamp_end? }');
+  const logsHandler: RouteHandlerMethod = async (req, reply) => {
+    const { ref } = req.params as { ref: string };
+    await authorizeProjectRead(app, req, ref);
+    const parsed = LogsQuery.safeParse((req.method === 'GET' ? req.query : req.body) ?? {});
+    // Studio reads `error` from the body, and `message` when the status is not 2xx
+    const fail = (status: number, message: string) =>
+      reply.status(status).send({
+        message,
+        error: { code: status, errors: [], message, status: 'ERROR' },
+      });
+    if (!parsed.success) {
+      return fail(400, 'expected { sql, iso_timestamp_start?, iso_timestamp_end? }');
+    }
+    try {
+      const result = await queryTelemetry(ref, parsed.data.sql, {
+        logsWindow: {
+          start: parsed.data.iso_timestamp_start,
+          end: parsed.data.iso_timestamp_end,
+        },
+      });
+      // Studio's route answers a POST with 201; the Management API declares 200 for both verbs
+      const created = req.method === 'POST' && req.url.startsWith('/platform/');
+      return reply.status(created ? 201 : 200).send({ result });
+    } catch (err) {
+      if (err instanceof TelemetryQueryError) return fail(400, err.message);
+      if (err instanceof TelemetryUnavailableError) {
+        req.log.warn({ ref, err: err.message }, 'telemetry store unavailable');
+        return fail(503, 'Logs are not available for this project yet');
       }
-      try {
-        const result = await queryTelemetry(ref, parsed.data.sql, {
-          logsWindow: {
-            start: parsed.data.iso_timestamp_start,
-            end: parsed.data.iso_timestamp_end,
-          },
-        });
-        return reply.status(req.method === 'POST' ? 201 : 200).send({ result });
-      } catch (err) {
-        if (err instanceof TelemetryQueryError) return fail(400, err.message);
-        if (err instanceof TelemetryUnavailableError) {
-          req.log.warn({ ref, err: err.message }, 'telemetry store unavailable');
-          return fail(503, 'Logs are not available for this project yet');
-        }
-        throw err;
-      }
-    },
-  });
+      throw err;
+    }
+  };
+  for (const url of [
+    '/platform/projects/:ref/analytics/endpoints/logs.all.otel',
+    '/v1/projects/:ref/analytics/endpoints/logs',
+  ]) {
+    app.route({ method: ['GET', 'POST'], url, handler: logsHandler });
+  }
 
   app.get<{ Params: { ref: string; trace_id: string } }>(
     '/v2/projects/:ref/analytics/traces/:trace_id',

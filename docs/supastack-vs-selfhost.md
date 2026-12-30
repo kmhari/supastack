@@ -95,7 +95,7 @@ Supabase Cloud ships `mcp.supabase.com` for AI-assisted workflows; the OSS
 distribution has no equivalent. Supastack hosts the upstream MCP server at
 `mcp.<apex>/mcp` behind a full OAuth 2.1 authorization flow — paste one URL
 into Claude Code / Cursor / Windsurf, authorize in the browser, and run
-`execute_sql`, `apply_migration`, `deploy_edge_function`, `get_logs`, and the
+`execute_sql`, `apply_migration`, `deploy_edge_function`, `query_logs`, and the
 rest across all your projects.
 
 ### 7. Day-2 operations
