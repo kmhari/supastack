@@ -286,6 +286,59 @@ describe('renderVectorConfig — supastack container-name routing', () => {
     expect(o).toContain(`include_containers:\n      - supastack-${REF}-`);
     expect(o).not.toMatch(/\.appname == "(supabase-|realtime-dev)/);
   });
+
+  // The gateway parser and Kong's log format are two files that must agree: a line
+  // the parser cannot read is dropped from both log stores.
+  describe('kong access-log parser', () => {
+    const tail = async () => {
+      const vector = await readFile(
+        new URL('../../../infra/supabase-template/volumes/logs/vector.yml', import.meta.url),
+        'utf8',
+      );
+      const source = /parse_regex\(\.event_message, r'(\^\(\?P<line>.*)'\)/.exec(vector)?.[1];
+      expect(source).toBeDefined();
+      return new RegExp(source!.replaceAll('(?P<', '(?<'));
+    };
+    const combined =
+      '10.0.0.1 - - [30/Dec/2026:13:12:13 +0000] "POST /a?b=1 HTTP/1.1" 400 81 "-" "-"';
+    const trace = '0af7651916cd43dd8448eb211c80319c';
+
+    test('happy: reads the trace id, request size and upstream time the template logs', async () => {
+      const compose = await readFile(
+        new URL('../../../infra/supabase-template/docker-compose.yml', import.meta.url),
+        'utf8',
+      );
+      expect(compose).toContain(
+        `"$$sent_http_x_trace_id" cl="$$http_content_length" ot="$$upstream_response_time"'`,
+      );
+      const m = (await tail()).exec(`${combined} "${trace}" cl="60" ot="0.023"`);
+      expect(m?.groups).toMatchObject({
+        line: combined,
+        trace_id: trace,
+        content_length: '60',
+        origin_time: '0.023',
+      });
+    });
+
+    test('happy: a request with no body and no upstream still parses', async () => {
+      const m = (await tail()).exec(`${combined} "-" cl="-" ot="-"`);
+      expect(m?.groups).toMatchObject({ line: combined, trace_id: '-', origin_time: '-' });
+    });
+
+    test('happy: a line in the older format, ending at the trace id, still parses', async () => {
+      const m = (await tail()).exec(`${combined} "${trace}"`);
+      expect(m?.groups).toMatchObject({ line: combined, trace_id: trace });
+      expect(m?.groups?.origin_time).toBeUndefined();
+    });
+
+    test('sad: a plain combined line with no trace id is not matched', async () => {
+      expect(
+        (await tail()).exec(
+          '10.0.0.1 - - [30/Dec/2026:13:12:13 +0000] "GET / HTTP/1.1" 200 5 "x" "y"',
+        ),
+      ).toBeNull();
+    });
+  });
 });
 
 describe('renderVectorConfig — telemetry sinks', () => {

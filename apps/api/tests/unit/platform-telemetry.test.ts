@@ -92,6 +92,22 @@ describe('logs.all.otel', () => {
     expect(sent().url.searchParams.has('additional_table_filters')).toBe(false);
   });
 
+  it('happy: an empty timestamp, as the log pages send for an open end, means "not set"', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: LOGS,
+      query: {
+        sql: 'SELECT 1',
+        iso_timestamp_start: body.iso_timestamp_start,
+        iso_timestamp_end: '',
+      },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(sent().url.searchParams.get('additional_table_filters')).toBe(
+      `{'p_${REF}.logs':'timestamp >= fromUnixTimestamp64Milli(${Date.parse(body.iso_timestamp_start)})'}`,
+    );
+  });
+
   it('sad: no SQL or a bad timestamp is a 400 and never reaches the store', async () => {
     for (const payload of [
       {},
