@@ -2361,12 +2361,8 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
   // Studio's Logs > Log Drains page lists/creates/deletes drain configs.
   type LogDrainParams = { Params: { ref: string; token: string } };
 
-  // NOTE: `GET /platform/projects/:ref/analytics/endpoints/:name` is intentionally
-  // NOT handled here. It is served by the analytics proxy in platform-proxy.ts,
-  // which forwards `logs.all` to Logflare (real data) and gracefully returns
-  // `{ result: [] }` for the Cloud-only metric endpoints that self-hosted Logflare
-  // does not implement (usage.*, service-health, auth.metrics, functions.*). The
-  // previous stub here returned `{ result: [] }` for ALL of them, shadowing logs.all.
+  // `analytics/endpoints/*` is answered in platform-proxy.ts (empty) and
+  // platform-telemetry.ts (log queries).
 
   app.get<RefParams>('/platform/projects/:ref/analytics/log-drains', async (req, reply) => {
     app.requireAuth(req);

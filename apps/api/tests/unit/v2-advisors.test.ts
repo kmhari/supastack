@@ -17,7 +17,7 @@ vi.mock('@supastack/db', () => ({
   schema: { supabaseInstances: {} },
 }));
 vi.mock('@supastack/docker-control', () => ({ composePs: h.composePs }));
-vi.mock('../../src/services/logflare-client.js', () => ({ queryLogs: h.queryLogs }));
+vi.mock('../../src/services/telemetry-query.js', () => ({ queryTelemetry: h.queryLogs }));
 vi.mock('../../src/services/per-instance-pg.js', () => {
   class PerInstancePgConnectError extends Error {}
   return {
@@ -72,11 +72,14 @@ describe('POST /v2/projects/:ref/advisors/run', () => {
 
   it('happy: failing inputs come back as findings', async () => {
     h.composePs.mockResolvedValue([{ ...up('db'), state: 'exited' }]);
+    // the store prints map values as strings
     h.queryLogs.mockResolvedValue(
-      Array.from({ length: 30 }, () => ({ status_code: 503, path: '/auth/v1/token' })),
+      Array.from({ length: 30 }, () => ({ status_code: '503', path: '/auth/v1/token' })),
     );
     const res = await run(doc('instance_db_down', 'log_auth_error_rate_high'));
     expect(lintNames(res)).toEqual(['instance_db_down', 'log_auth_error_rate_high']);
+    // read from the project's gateway rows in the telemetry store
+    expect(h.queryLogs).toHaveBeenCalledWith(REF, expect.stringContaining("source = 'edge_logs'"));
   });
 
   it('happy: only the inputs the requested checks need are fetched', async () => {
@@ -96,7 +99,7 @@ describe('POST /v2/projects/:ref/advisors/run', () => {
 
   it('sad: an input that cannot be fetched is "unavailable", never a 5xx', async () => {
     h.composePs.mockRejectedValue(new Error('docker socket gone'));
-    h.queryLogs.mockRejectedValue(new Error('logflare 500'));
+    h.queryLogs.mockRejectedValue(new Error('this project has no telemetry store'));
     const res = await run(doc('instance_db_down', 'log_auth_error_rate_high'));
     expect(res.statusCode).toBe(200);
     expect(lintNames(res)).toEqual(['advisor_check_unavailable', 'advisor_check_unavailable']);

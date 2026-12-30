@@ -26,8 +26,8 @@ Some tiers worth knowing:
   GraphQL queries.
 - **Developer** is needed to rename a project, change its settings or storage
   config, create/restore backups, set secrets, reset the Postgres password,
-  enable Vault or database webhooks, re-register the pooler tenant, read
-  `logs.all`, and send a GraphQL **mutation**. A GraphQL body that can't be
+  enable Vault or database webhooks, re-register the pooler tenant, and
+  send a GraphQL **mutation**. A GraphQL body that can't be
   read as a plain query (a batch, no `query` string) counts as a mutation.
 - **Administrator** manages members and org settings.
 - **Owner** is the only role that can grant the Owner role, change an Owner's
