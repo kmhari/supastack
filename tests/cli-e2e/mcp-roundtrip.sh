@@ -59,7 +59,7 @@ echo "    tool count: $(echo "$TOOL_NAMES" | wc -l | tr -d ' ')"
 # methods still leaves the tools in tools/list. They throw at call time.
 # Tracked as follow-up — see PR #44.
 FORBIDDEN_FOUND=()
-for forbidden in create_project get_cost confirm_cost create_branch list_branches delete_branch merge_branch reset_branch rebase_branch get_storage_config update_storage_config get_advisors; do
+for forbidden in create_project get_cost confirm_cost create_branch list_branches delete_branch merge_branch reset_branch rebase_branch get_storage_config update_storage_config get_advisors get_issues create_notebook submit_feedback; do
   if echo "$TOOL_NAMES" | grep -qx "$forbidden"; then
     FORBIDDEN_FOUND+=("$forbidden")
   fi
@@ -68,7 +68,7 @@ if [[ ${#FORBIDDEN_FOUND[@]} -gt 0 ]]; then
   echo "    WARN: deferred tools still in tools/list (upstream architecture limit, see PR #44): ${FORBIDDEN_FOUND[*]}"
 fi
 # In-scope tools MUST appear
-for required in list_projects execute_sql list_tables get_logs list_storage_buckets; do
+for required in list_projects execute_sql list_tables query_logs list_storage_buckets; do
   if ! echo "$TOOL_NAMES" | grep -qx "$required"; then
     echo "WARN: expected tool '$required' missing (could be upstream naming drift)"
   fi

@@ -4,8 +4,9 @@
  * Spec: contracts/management-api.yaml (out-of-band — internal dashboard
  * surface), spec.md FR-002.
  *
- *   GET  /api/v1/cli/profile.toml  — text/plain TOML snippet pre-filled
- *                                    with this deployment's apex
+ *   GET  /api/v1/cli/profile.yaml  — text/plain CLI profile pre-filled with
+ *                                    this deployment's apex (supabase CLI v3)
+ *   GET  /api/v1/cli/profile.toml  — the same profile as TOML (CLI v2)
  *   POST /api/v1/cli/mint-token    — one-click "create a CLI token" flow
  *
  * Both endpoints are auth-gated by the global authPlugin (bearer OR
@@ -43,6 +44,29 @@ export const connectCliRoutes: FastifyPluginAsync = async (app) => {
       .header('content-type', 'text/plain; charset=utf-8')
       .header('content-disposition', 'attachment; filename="selfbase.toml"')
       .send(toml);
+  });
+
+  // ─── GET /cli/profile.yaml ────────────────────────────────────────────
+  // supabase CLI v3 reads a profile file as YAML only; the TOML above is for v2.
+  app.get('/cli/profile.yaml', async (req, reply) => {
+    app.requireAuth(req);
+    const apex = getApex();
+    if (!apex) {
+      throw errors.invalidInput(
+        'This deployment has no apex domain configured. Complete setup before connecting the CLI.',
+      );
+    }
+    const yaml = [
+      'name: supastack',
+      `api_url: https://api.${apex}`,
+      `dashboard_url: https://${apex}/dashboard`,
+      `project_host: ${apex}`,
+      '',
+    ].join('\n');
+    reply
+      .header('content-type', 'text/plain; charset=utf-8')
+      .header('content-disposition', 'attachment; filename="supastack.yaml"')
+      .send(yaml);
   });
 
   // ─── POST /cli/mint-token ─────────────────────────────────────────────

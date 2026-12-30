@@ -6,25 +6,15 @@
  *
  * Per Clarifications Q5: single-replica + in-process session map.
  */
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import { ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { createSupabaseMcpServer } from '@supabase/mcp-server-supabase';
+import { NodeStreamableHTTPServerTransport } from '@modelcontextprotocol/node';
+import type { Server } from '@modelcontextprotocol/server';
 import { loadMasterKey } from '@supastack/crypto';
 import Fastify from 'fastify';
 import { Redis } from 'ioredis';
 import { randomUUID } from 'node:crypto';
 
 import { AuthError, resolveBearer, wwwAuthenticateHeader } from './bearer-auth.js';
-import { buildPlatform } from './platform-build.js';
-
-const DEFERRED_TOOLS = new Set([
-  'create_project',
-  'get_cost',
-  'confirm_cost',
-  'get_advisors',
-  'get_storage_config',
-  'update_storage_config',
-]);
+import { buildServer } from './platform-build.js';
 
 const PORT = Number(process.env.PORT ?? 3002);
 const HOST = process.env.HOST ?? '0.0.0.0';
@@ -39,9 +29,8 @@ interface SessionEntry {
   sessionId: string;
   userId: string;
   clientId: string;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  server: any;
-  transport: StreamableHTTPServerTransport;
+  server: Server;
+  transport: NodeStreamableHTTPServerTransport;
   lastUsedAt: number;
 }
 
@@ -111,29 +100,9 @@ app.post('/mcp', async (req, reply) => {
   } else {
     // Mint new session. We don't know the transport's sessionId until
     // handleRequest assigns one; store under that id post-hoc.
-    const platform = buildPlatform({ accessToken: rawBearer, apiUrl: API_URL });
-    const server = createSupabaseMcpServer({ platform });
+    const server = buildServer({ accessToken: rawBearer, apiUrl: API_URL });
 
-    // Filter deferred tools out of tools/list so clients never see them.
-    // _requestHandlers is an internal Map on Protocol; capture before replacing.
-    const origListTools = (
-      server as unknown as { _requestHandlers?: Map<string, unknown> }
-    )._requestHandlers?.get('tools/list') as
-      | ((req: unknown, extra: unknown) => Promise<{ tools: unknown[] }>)
-      | undefined;
-    if (origListTools) {
-      server.setRequestHandler(ListToolsRequestSchema, async (req, extra) => {
-        const r = await origListTools(req, extra);
-        return {
-          ...r,
-          // r.tools is unknown[] on the SDK's ListToolsResult, so narrow inside the
-          // predicate rather than annotating the parameter.
-          tools: (r.tools ?? []).filter((t) => !DEFERRED_TOOLS.has((t as { name: string }).name)),
-        };
-      });
-    }
-
-    const transport = new StreamableHTTPServerTransport({
+    const transport = new NodeStreamableHTTPServerTransport({
       sessionIdGenerator: () => randomUUID(),
       enableJsonResponse: true,
     });

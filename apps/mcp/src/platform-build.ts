@@ -1,62 +1,66 @@
 /**
- * Build a SupabasePlatform that points at supastack's internal management API.
+ * Build the MCP server for one user: upstream `@supabase/mcp-server-supabase`
+ * AS-IS, pointed at supastack's management API and limited to what that api
+ * answers.
  *
- * Per spec FR-016 + research.md Decision 1: use upstream
- * `@supabase/mcp-server-supabase` AS-IS, but strip operation-group members
- * for deferred tools so the LLM never sees a tool that would 501.
- *
- * Strips (v1 deferred):
- *   - debugging.getAdvisors
- *   - storage.getStorageConfig + storage.updateStorageConfig
- *   - account.createProject + account.getCost + account.confirmCost
- *   - branching (entire group)
- *
- * Keeps:
- *   - account: list_projects, get_project, list_organizations, get_organization,
- *              pause_project, restore_project
- *   - database: full feature 013 surface
- *   - development: get_project_url, get_publishable_keys, generate_typescript_types
- *   - functions: list_edge_functions, get_edge_function, deploy_edge_function
- *   - debugging: get_logs (US4)
- *   - storage: list_storage_buckets (US5)
- *   - docs: search_docs
+ * - `FEATURES` leaves out whole tool groups we do not serve: branching,
+ *   notebooks (`/v2/projects/{ref}/notebooks`) and feedback (it reports to
+ *   Supabase, not to this deployment).
+ * - `HIDDEN_TOOLS` are single tools inside a kept group whose API path we do
+ *   not answer. They are dropped from `tools/list` and refused on `tools/call`.
+ *   Deleting the platform method instead is not an option: the upstream server
+ *   binds every method of a group it registers and throws when one is missing.
  */
+import { ProtocolError, type Server } from '@modelcontextprotocol/server';
+import { createSupabaseMcpServer } from '@supabase/mcp-server-supabase';
 import { createSupabaseApiPlatform } from '@supabase/mcp-server-supabase/platform/api';
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type AnyPlatform = any;
 
-export interface BuildPlatformArgs {
+export const FEATURES = [
+  'docs',
+  'account',
+  'database',
+  'debugging',
+  'development',
+  'functions',
+  'storage',
+];
+
+export const HIDDEN_TOOLS = new Set([
+  // account: projects are created in the dashboard; there is no cost to confirm
+  'create_project',
+  'get_cost',
+  'confirm_cost',
+  // debugging: no /v1/projects/{ref}/advisors/* here
+  'get_advisors',
+  'get_issues',
+  // storage: bucket listing only
+  'get_storage_config',
+  'update_storage_config',
+]);
+
+export interface BuildServerArgs {
   accessToken: string;
   apiUrl: string;
 }
 
-export function buildPlatform(args: BuildPlatformArgs): AnyPlatform {
-  const platform: AnyPlatform = createSupabaseApiPlatform({
-    accessToken: args.accessToken,
-    apiUrl: args.apiUrl,
+export function buildServer(args: BuildServerArgs): Server {
+  const server = createSupabaseMcpServer({
+    platform: createSupabaseApiPlatform({ accessToken: args.accessToken, apiUrl: args.apiUrl }),
+    features: FEATURES,
   });
 
-  // Strip individual methods (per-tool exclusions)
-  if (platform.debugging) {
-    // Upstream exposes getSecurityAdvisors + getPerformanceAdvisors (not a
-    // single getAdvisors). Both strip per FR-016.
-    delete platform.debugging.getSecurityAdvisors;
-    delete platform.debugging.getPerformanceAdvisors;
-  }
-  if (platform.storage) {
-    // Keep listAllBuckets (US5). Strip the write surface.
-    delete platform.storage.getStorageConfig;
-    delete platform.storage.updateStorageConfig;
-  }
-  if (platform.account) {
-    // Keep list/get + pause/restore (US6). Strip create + cost tools.
-    delete platform.account.createProject;
-    delete platform.account.getCost;
-    delete platform.account.confirmCost;
-  }
+  server.use('tools/list', async (req, ctx, next) => {
+    const result = (await next(req, ctx)) as { tools?: { name: string }[] };
+    return { ...result, tools: (result.tools ?? []).filter((t) => !HIDDEN_TOOLS.has(t.name)) };
+  });
+  server.use('tools/call', async (req, ctx, next) => {
+    const name = (req.params as { name?: unknown } | undefined)?.name;
+    if (typeof name === 'string' && HIDDEN_TOOLS.has(name)) {
+      // -32602 Invalid Params: what the SDK answers for an unknown tool name
+      throw new ProtocolError(-32602, `Tool ${name} is not available on this deployment`);
+    }
+    return next(req, ctx);
+  });
 
-  // Strip entire branching group (Cloud-only, paid plan)
-  delete platform.branching;
-
-  return platform;
+  return server;
 }

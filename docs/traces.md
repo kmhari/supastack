@@ -12,6 +12,7 @@ instance that runs in the control plane. Each project gets its own database ther
 | GoTrue tracing env          | each project                               | Joins the gateway's trace and sends its spans to `vector:4318`.                                                                                                                               |
 | `vector`                    | each project                               | Receives OTLP spans (`4317`/`4318`), shapes spans and every parsed log line into rows, and writes them to the project's database. Logflare still gets the same log lines as before.           |
 | api                         | control plane                              | `GET\|POST /platform/projects/:ref/analytics/endpoints/logs.all.otel` runs Studio's ClickHouse SQL; `GET /v2/projects/:ref/analytics/traces/:trace_id` returns one trace.                     |
+| api                         | control plane                              | `GET\|POST /v1/projects/:ref/analytics/endpoints/logs` runs the same SQL for Management API clients: the MCP `query_logs` tool and the CLI.                                                   |
 
 ## Per-project isolation
 

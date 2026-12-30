@@ -58,7 +58,7 @@ BACKUP_COUNT=$(echo "$LIST_OUT" | jq '.backups | length')
 _step "list_backups" "ok (${BACKUP_COUNT} backups)"
 
 # Require at least one completed backup
-BACKUP_ID=$(echo "$LIST_OUT" | jq -r '[.backups[] | select(.status == "COMPLETED")] | first | .id')
+BACKUP_ID=$(echo "$LIST_OUT" | jq -r '[.backups[] | select(.status == "COMPLETED")] | first | .backup_id')
 if [ -z "$BACKUP_ID" ] || [ "$BACKUP_ID" = "null" ]; then
   echo "[backups-restore] SKIP: no COMPLETED backup found — trigger a backup first"
   exit 0
