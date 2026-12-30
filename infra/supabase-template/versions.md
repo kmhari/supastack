@@ -1,5 +1,12 @@
 # Docker Image Versions
 
+## 2026-12-30
+- supabase/realtime:v2.190.20 (prev supabase/realtime:v2.76.5)
+- supabase/storage-api:v1.112.8 (prev supabase/storage-api:v1.60.10)
+- supabase/postgres-meta:v1.1.1 (prev supabase/postgres-meta:v0.96.3)
+- supabase/logflare:1.56.0 (prev supabase/logflare:1.36.1)
+- ghcr.io/imgproxy/imgproxy:v4.0.25 (prev darthsim/imgproxy:v3.30.1)
+
 ## 2026-12-25
 - kong/kong:3.9.5 (prev kong/kong:3.9.1)
 - supabase/gotrue:v2.200.0 (prev supabase/gotrue:v2.186.0)

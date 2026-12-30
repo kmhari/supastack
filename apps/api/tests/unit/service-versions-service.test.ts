@@ -105,6 +105,16 @@ describe('service versions — failure / edge paths', () => {
     expect(tags.auth).toBe(FALLBACK_TAGS.auth); // missing line → fallback
   });
 
+  it('reads the tag of a service whose image moved to another repository', async () => {
+    const older = 'oldimgproxy00000001';
+    writeCompose(older, 'services:\n  imgproxy:\n    image: darthsim/imgproxy:v3.30.1\n');
+    expect((await readImageTags(older)).imgproxy).toBe('v3.30.1');
+
+    const newer = 'newimgproxy00000001';
+    writeCompose(newer, 'services:\n  imgproxy:\n    image: ghcr.io/imgproxy/imgproxy:v9.9.9\n');
+    expect((await readImageTags(newer)).imgproxy).toBe('v9.9.9');
+  });
+
   it('getProjectServices → notFound for an unknown ref', async () => {
     instanceRow = undefined;
     const res = await getProjectServices('nope');
