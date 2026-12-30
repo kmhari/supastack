@@ -276,8 +276,7 @@ fi
 
 # Non-secret settings. SUPASTACK_VERSION / STUDIO_PLATFORM_VERSION select the
 # Docker Hub tags for the platform images — pin git shas for production
-# (see docs/containers-and-updates.md). Per-instance Studio uses the stock
-# upstream image (compose default); no STUDIO_IMAGE entry needed.
+# (see docs/containers-and-updates.md). Projects run no Studio of their own.
 ensure_env LOG_LEVEL               "$LOG_LEVEL"
 ensure_env SUPASTACK_VERSION       "$SUPASTACK_VERSION"
 ensure_env STUDIO_PLATFORM_VERSION "${STUDIO_PLATFORM_VERSION:-latest}"
@@ -327,8 +326,7 @@ fi
 # A failed pull warns instead of aborting — first project creation retries it.
 #
 # KEEP IN SYNC with the image pins in
-# infra/supabase-template/docker-compose.yml (plus the STUDIO_IMAGE default
-# in infra/docker-compose.yml). Drift is caught by
+# infra/supabase-template/docker-compose.yml. Drift is caught by
 # tests/installer/instance-image-prewarm.test.ts.
 INSTANCE_IMAGES=(
   supabase/postgres:15.8.1.085
@@ -339,7 +337,6 @@ INSTANCE_IMAGES=(
   supabase/edge-runtime:v1.82.0
   supabase/postgres-meta:v1.1.1
   supabase/logflare:1.56.0
-  supabase/studio:2026.12.21-sha-0ceff90
   kong/kong:3.9.5
   ghcr.io/imgproxy/imgproxy:v4.0.25
   timberio/vector:0.62.0-alpine

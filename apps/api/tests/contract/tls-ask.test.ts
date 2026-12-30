@@ -25,6 +25,14 @@ describe.skipIf(!API)('GET /internal/tls/ask (integration)', () => {
     expect(res.status).toBe(200);
   });
 
+  test('returns 404 for a studio-<ref> host: projects have no Studio host', async () => {
+    const ref = process.env.TEST_INSTANCE_REF;
+    const apex = process.env.TEST_APEX ?? 'selfbase.test';
+    if (!ref) return;
+    const res = await fetch(`${API}/internal/tls/ask?domain=studio-${ref}.${apex}`);
+    expect(res.status).toBe(404);
+  });
+
   test('returns 404 for an unrelated domain', async () => {
     const res = await fetch(`${API}/internal/tls/ask?domain=evil.example.com`);
     expect(res.status).toBe(404);

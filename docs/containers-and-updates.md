@@ -165,20 +165,19 @@ Template: `infra/supabase-template/docker-compose.yml`. At provision, `writeInst
 
 ### Image pins (as of this writing)
 
-| Service     | Image                                                                            |
-| ----------- | -------------------------------------------------------------------------------- |
-| `studio`    | `${STUDIO_IMAGE}` → worker env, default `supabase/studio:2026.12.21-sha-0ceff90` |
-| `kong`      | `kong/kong:3.9.5`                                                                |
-| `auth`      | `supabase/gotrue:v2.200.0`                                                       |
-| `rest`      | `postgrest/postgrest:v14.18`                                                     |
-| `realtime`  | `supabase/realtime:v2.190.20`                                                    |
-| `storage`   | `supabase/storage-api:v1.112.8`                                                  |
-| `imgproxy`  | `ghcr.io/imgproxy/imgproxy:v4.0.25`                                              |
-| `meta`      | `supabase/postgres-meta:v1.1.1`                                                  |
-| `functions` | `supabase/edge-runtime:v1.82.0`                                                  |
-| `analytics` | `supabase/logflare:1.56.0`                                                       |
-| `db`        | `supabase/postgres:15.8.1.085`                                                   |
-| `vector`    | `timberio/vector:0.62.0-alpine`                                                  |
+| Service     | Image                               |
+| ----------- | ----------------------------------- |
+| `kong`      | `kong/kong:3.9.5`                   |
+| `auth`      | `supabase/gotrue:v2.200.0`          |
+| `rest`      | `postgrest/postgrest:v14.18`        |
+| `realtime`  | `supabase/realtime:v2.190.20`       |
+| `storage`   | `supabase/storage-api:v1.112.8`     |
+| `imgproxy`  | `ghcr.io/imgproxy/imgproxy:v4.0.25` |
+| `meta`      | `supabase/postgres-meta:v1.1.1`     |
+| `functions` | `supabase/edge-runtime:v1.82.0`     |
+| `analytics` | `supabase/logflare:1.56.0`          |
+| `db`        | `supabase/postgres:15.8.1.085`      |
+| `vector`    | `timberio/vector:0.62.0-alpine`     |
 
 ### How versions actually work (important)
 
@@ -186,7 +185,14 @@ Template: `infra/supabase-template/docker-compose.yml`. At provision, `writeInst
   template affects **new provisions only**.
 - `supabase_instances.supabaseVersion` is a **recorded label** (default `2026.05.01` via
   `SUPABASE_VERSION` env) — it does **not** drive which image tags run. The compose copy does.
-- The per-instance `studio` image comes from the worker's `STUDIO_IMAGE` env at provision.
+- Projects run **no Studio container of their own**. The dashboard is the shared platform
+  Studio; there is no `studio-<ref>.<apex>` host and no `STUDIO_IMAGE` setting. A project
+  provisioned before this change still has a `studio` service in its compose copy: remove that
+  service block and run `docker compose -p supastack-<ref> up -d --remove-orphans` in
+  `/var/supastack/instances/<ref>/`. Caddy also keeps its old `studio-<ref>` routes until the
+  api pushes its config again: after upgrading the api, `POST api:3001/internal/caddy/reload`
+  from inside the Docker network.
+- Each project's Kong runs **one** nginx worker (`KONG_NGINX_WORKER_PROCESSES: "1"`).
 
 ### Update procedure — one instance
 
@@ -228,8 +234,6 @@ directory-derived default project name and can clobber an unrelated stack on the
 - **Realtime, Storage and Logflare add database migrations that cannot be rolled back.** Back up
   the instance before moving it to the pins above; going back to the older image afterwards is
   not supported upstream.
-- **Studio**: bump `STUDIO_IMAGE` on the worker (compose env) for new provisions; existing
-  instances need (a) or (b).
 - Keep the **control-plane GoTrue and the template GoTrue in sync** unless intentionally diverging.
 - **When bumping any template pin, update the `INSTANCE_IMAGES` list in `install.sh` too** — the installer pulls these upfront so the first project creation isn't a multi-GB download. A unit test (`tests/installer/instance-image-prewarm.test.ts`) fails if the two drift.
 
@@ -244,7 +248,6 @@ directory-derived default project name and can clobber an unrelated stack on the
 | Platform Studio           | fork sha in the `kmhariharasudhan/supastack-studio-platform` image tag (`STUDIO_PLATFORM_VERSION` in `infra/.env`); source = `kmhari/supabase#supastack-studio`, synced via `scripts/sync-studio-fork.sh` | Control plane                  |
 | Per-project stock tags    | `infra/supabase-template/docker-compose.yml` literal tags                                                                                                                                                 | New provisions                 |
 | Per-project running tags  | `/var/supastack/instances/<ref>/docker-compose.yml` (frozen copy)                                                                                                                                         | That instance                  |
-| Per-project studio        | worker `STUDIO_IMAGE` env                                                                                                                                                                                 | New provisions                 |
 | `supabaseVersion`         | DB column on `supabase_instances`                                                                                                                                                                         | **Label only** — display/audit |
 
 ## 5. Gaps (automation roadmap, not yet built)

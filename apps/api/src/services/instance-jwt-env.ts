@@ -45,7 +45,6 @@ export const JWT_BEARING_SERVICES = [
   'realtime',
   'storage',
   'functions',
-  'studio',
 ] as const;
 
 /**

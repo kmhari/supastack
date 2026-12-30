@@ -80,6 +80,32 @@ const isInternalDeny = (r: any) =>
   r.handle?.[0]?.handler === 'static_response' &&
   r.handle[0].status_code === 404;
 
+describe('runtime config — per-project hosts', () => {
+  const hostsOf = (routes: any[]) =>
+    routes.flatMap((r) => (r.match ?? []).flatMap((m: any) => m.host ?? []));
+
+  it.each(['openfront_https', 'openfront_http'])(
+    '%s routes the data host to Kong',
+    async (server) => {
+      const routes = servers(await buildCaddyConfig())[server].routes;
+      const data = routes.find((r: any) =>
+        r.match?.some((m: any) => m.host?.includes(`abcdefghijklmnopqrst.${APEX}`)),
+      );
+      expect(data.handle[0].upstreams[0].dial).toBe('host.docker.internal:8001');
+    },
+  );
+
+  it.each(['openfront_https', 'openfront_http'])(
+    '%s has no studio-<ref> host and never dials a project Studio port',
+    async (server) => {
+      const routes = servers(await buildCaddyConfig())[server].routes;
+      expect(hostsOf(routes).filter((h: string) => h.startsWith('studio-'))).toEqual([]);
+      // 3101 is the fixture's port_studio; the column still exists, unused.
+      expect(JSON.stringify(routes)).not.toContain(':3101');
+    },
+  );
+});
+
 describe('runtime config — /internal/* default-deny', () => {
   it.each(['openfront_https', 'openfront_http'])('%s denies /internal/* first', async (server) => {
     const cfg = await buildCaddyConfig();

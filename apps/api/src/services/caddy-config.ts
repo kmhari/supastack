@@ -56,7 +56,6 @@ export async function buildCaddyConfig(): Promise<unknown> {
     .select({
       ref: schema.supabaseInstances.ref,
       portKong: schema.supabaseInstances.portKong,
-      portStudio: schema.supabaseInstances.portStudio,
       portPostgres: schema.supabaseInstances.portPostgres,
     })
     .from(schema.supabaseInstances)
@@ -187,8 +186,8 @@ export async function buildCaddyConfig(): Promise<unknown> {
    *   /storage/v1/*    → Storage
    *   /functions/v1/*  → Edge Functions
    *   /pg/*            → pg-meta
-   * Kong's `dashboard` catch-all was removed from kong.yml when Studio moved
-   * to its own subdomain (see below) — the data subdomain is API-only now.
+   * Kong has no dashboard catch-all and projects run no Studio of their own —
+   * the data subdomain is API-only, and there is no `studio-<ref>` host.
    */
   const instanceRoute = (ref: string, portKong: number, hostname: string) => ({
     match: [{ host: [hostname] }],
@@ -201,56 +200,6 @@ export async function buildCaddyConfig(): Promise<unknown> {
     terminal: true,
   });
 
-  /**
-   * Per-instance Studio subdomain (`studio-<ref>.<apex>`) → that project's
-   * Studio container directly, bypassing Kong. Studio is the upstream
-   * `supabase/studio:<sha>` image (no basePath, served at root), so its
-   * same-origin /api/* fetches resolve to the same Studio container.
-   */
-  const instanceStudioRoute = (ref: string, portStudio: number, hostname: string) => ({
-    match: [{ host: [hostname] }],
-    handle: [
-      {
-        handler: 'reverse_proxy',
-        upstreams: [{ dial: `host.docker.internal:${portStudio}` }],
-      },
-    ],
-    terminal: true,
-  });
-
-  /**
-   * Feature 010 — Studio's bundled `/project/default/functions/secrets` page
-   * is a documentation-only stub (no CRUD). Redirect to the working supastack
-   * dashboard page at /dashboard/project/<ref>/secrets, preserving any
-   * query string. Path-precise so other /functions/* pages pass through.
-   * Must be inserted BEFORE instanceStudioRoute for the same hostname so
-   * Caddy matches the path filter first.
-   *
-   * Spec: 010-secrets-management — FR-019..022, contracts/caddy-redirect.md.
-   */
-  const studioSecretsRedirectRoute = (ref: string, hostname: string) => ({
-    match: [
-      {
-        host: [hostname],
-        path: ['/project/default/functions/secrets', '/project/default/functions/secrets/*'],
-      },
-    ],
-    handle: [
-      {
-        handler: 'static_response',
-        status_code: 302,
-        headers: {
-          Location: apex
-            ? [
-                `https://${apex}/dashboard/project/${ref}/secrets{http.request.uri.query_string_with_question_mark}`,
-              ]
-            : [`/dashboard/project/${ref}/secrets`],
-        },
-      },
-    ],
-    terminal: true,
-  });
-
   const dashboardFallback = {
     handle: [{ handler: 'subroute', routes: dashboardSubroutes }],
     terminal: true,
@@ -258,12 +207,9 @@ export async function buildCaddyConfig(): Promise<unknown> {
 
   // Routes match top-down:
   //   1. <ref>.<apex>         → Kong (data plane)
-  //   2. studio-<ref>.<apex>  → Studio (UI)
-  //   3. api.<apex>           → api:3001 (Supabase CLI-compat management surface)
-  //   4. <apex>/* + everything else → supastack web (dashboard catch-all)
+  //   2. api.<apex>           → api:3001 (Supabase CLI-compat management surface)
+  //   3. <apex>/* + everything else → supastack web (dashboard catch-all)
   const dataHost = (ref: string): string => (apex ? `${ref}.${apex}` : `${ref}.localhost`);
-  const studioHost = (ref: string): string =>
-    apex ? `studio-${ref}.${apex}` : `studio-${ref}.localhost`;
 
   /**
    * Management-API host (`api.<apex>`) — receives traffic from the upstream
@@ -325,10 +271,6 @@ export async function buildCaddyConfig(): Promise<unknown> {
   const httpsRoutes = [
     internalDenyRoute,
     ...instances.map((i) => instanceRoute(i.ref, i.portKong, dataHost(i.ref))),
-    // Feature 010 — redirect Studio's broken /functions/secrets URL to supastack.
-    // MUST appear before instanceStudioRoute (path-precise match evaluated first).
-    ...instances.map((i) => studioSecretsRedirectRoute(i.ref, studioHost(i.ref))),
-    ...instances.map((i) => instanceStudioRoute(i.ref, i.portStudio, studioHost(i.ref))),
     ...apiHostRoute,
     ...mcpHostRoute,
     dashboardFallback,
@@ -338,10 +280,6 @@ export async function buildCaddyConfig(): Promise<unknown> {
     internalDenyRoute,
     // Plain HTTP carries the same per-instance routes (for dev/testing without DNS).
     ...instances.map((i) => instanceRoute(i.ref, i.portKong, dataHost(i.ref))),
-    // Feature 010 — redirect Studio's broken /functions/secrets URL to supastack.
-    // MUST appear before instanceStudioRoute (path-precise match evaluated first).
-    ...instances.map((i) => studioSecretsRedirectRoute(i.ref, studioHost(i.ref))),
-    ...instances.map((i) => instanceStudioRoute(i.ref, i.portStudio, studioHost(i.ref))),
     ...apiHostRoute,
     ...mcpHostRoute,
     dashboardFallback,

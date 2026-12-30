@@ -67,7 +67,6 @@ const inputs = (overrides: Partial<ComposeTemplateInputs> = {}): ComposeTemplate
     minioRootPassword: 'MINIO0123456789',
   },
   config: { enableSignup: true, jwtExpirySec: 3600 },
-  studioImage: 'kmhariharasudhan/supastack-studio:test',
   templateDir,
   outDir: '/tmp/unused-by-renderInstanceEnv',
   ...overrides,

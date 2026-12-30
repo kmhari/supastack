@@ -51,7 +51,6 @@ const baseInputs = (overrides: Partial<ComposeTemplateInputs> = {}): ComposeTemp
     minioRootPassword: 'MINIO0123456789',
   },
   config: { enableSignup: true, jwtExpirySec: 3600 },
-  studioImage: 'selfbase/studio:test',
   templateDir,
   outDir: '/tmp/unused',
   ...overrides,

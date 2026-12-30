@@ -457,51 +457,8 @@ services:
           allow:
             - admin
 
-  ## Block access to /api/mcp
-  - name: mcp-blocker
-    _comment: 'Block direct access to /api/mcp'
-    url: http://studio:3000/api/mcp
-    routes:
-      - name: mcp-blocker-route
-        strip_path: true
-        paths:
-          - /api/mcp
-    plugins:
-      - name: request-termination
-        config:
-          status_code: 403
-          message: "Access is forbidden."
-
-  ## MCP endpoint - local access
-  - name: mcp
-    _comment: 'MCP: /mcp -> http://studio:3000/api/mcp (local access)'
-    url: http://studio:3000/api/mcp
-    routes:
-      - name: mcp
-        strip_path: true
-        paths:
-          - /mcp
-    plugins:
-      # Block access to /mcp by default
-      - name: request-termination
-        config:
-          status_code: 403
-          message: "Access is forbidden."
-      # Enable local access (danger zone!)
-      # 1. Comment out the 'request-termination' section above
-      # 2. Uncomment the entire section below, including 'deny'
-      # 3. Add your local IPs to the 'allow' list
-      #- name: cors
-      #- name: ip-restriction
-      #  config:
-      #    allow:
-      #      - 127.0.0.1
-      #      - ::1
-      #    deny: []
-
-  ## Studio used to be served on this subdomain via a `/*` catch-all here.
-  ## Supastack moved Studio to its own subdomain `studio-<ref>.<apex>` (served
-  ## directly by Caddy from the per-instance Studio container) so this
-  ## subdomain is reserved exclusively for the data plane (REST/Auth/Realtime/
-  ## Storage/Functions/pg-meta — what SDKs and the Supabase CLI hit). Any
-  ## non-API path here now returns Kong's default 404.
+  ## No Studio and no MCP route here. Projects have no Studio container of their
+  ## own: the dashboard is the shared platform Studio and MCP is the hosted
+  ## server at mcp.<apex>. This subdomain is reserved for the data plane
+  ## (REST/Auth/Realtime/Storage/Functions/pg-meta — what SDKs and the Supabase
+  ## CLI hit). Any other path returns Kong's default 404.

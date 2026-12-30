@@ -1,5 +1,9 @@
 # Docker Image Versions
 
+## 2026-12-30 (later)
+- supabase/studio removed: projects run no Studio container (the shared platform Studio is the dashboard)
+- kong: `KONG_NGINX_WORKER_PROCESSES` 2 → 1
+
 ## 2026-12-30
 - supabase/realtime:v2.190.20 (prev supabase/realtime:v2.76.5)
 - supabase/storage-api:v1.112.8 (prev supabase/storage-api:v1.60.10)

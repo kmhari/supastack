@@ -59,8 +59,6 @@ export interface ComposeTemplateInputs {
     user: string;
     password: string;
   };
-  /** Studio image to use */
-  studioImage: string;
   /**
    * Writer login for this project's database in the telemetry store. When set,
    * vector also sends logs and trace spans there (Studio's Logs page reads them).
@@ -86,7 +84,7 @@ export interface ComposeTemplateInputs {
  * directory and no partial file behind (FR-003).
  */
 export async function renderInstanceEnv(inputs: ComposeTemplateInputs): Promise<string> {
-  const { secrets, ports, config, smtp, ref, name, apex, studioImage } = inputs;
+  const { secrets, ports, config, smtp, ref, name, apex } = inputs;
 
   // 1. Read upstream .env.example as the source-of-truth for required vars.
   const envExamplePath = path.join(inputs.templateDir, '.env.example');
@@ -139,6 +137,7 @@ export async function renderInstanceEnv(inputs: ComposeTemplateInputs): Promise<
     // with the upstream default; nothing reaches the container on this
     // port from outside.
     KONG_HTTPS_PORT: 8443,
+    // Reserved only: the template runs no Studio container, so nothing binds it.
     STUDIO_PORT: ports.studio,
     // POSTGRES_PORT is the INTERNAL Docker network port — all sibling
     // containers (auth, rest, etc.) connect to db:5432 via this.
@@ -204,7 +203,6 @@ export async function renderInstanceEnv(inputs: ComposeTemplateInputs): Promise<
     DOCKER_SOCKET_LOCATION: '/var/run/docker.sock', // the var Multibase forgot
     FUNCTIONS_VERIFY_JWT: 'false',
     IMGPROXY_ENABLE_WEBP_DETECTION: 'true',
-    STUDIO_IMAGE: studioImage,
 
     // Optional integrations — present but empty by default (operators configure later).
     GOOGLE_PROJECT_ID: '',

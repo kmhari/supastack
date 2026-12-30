@@ -56,7 +56,6 @@ const base = (overrides: Partial<ComposeTemplateInputs> = {}): ComposeTemplateIn
   },
   secrets: { ...SECRETS },
   config: { enableSignup: true, jwtExpirySec: 3600 },
-  studioImage: 'kmhariharasudhan/supastack-studio:test',
   templateDir: REAL_TEMPLATE_DIR,
   outDir: '/tmp/unused-by-renderInstanceEnv',
   ...overrides,
