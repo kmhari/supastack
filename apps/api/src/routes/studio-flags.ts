@@ -76,8 +76,6 @@ const OFF_FLAGS = [
   'observabilityOverview',
   'ongoingIncident',
   'orgsAllowedToUseV3AdvancedDeployment',
-  'otelLegacyLogs',
-  'otelReports',
   'previewMarketplaceListingsEnabled',
   'privateApps',
   'privatelinkReadReplica',
@@ -126,6 +124,10 @@ export const STUDIO_FLAGS: Readonly<Record<string, FlagValue>> = {
   // Feature previews. otelUnifiedLogs is Studio's default, stated because the tab needs it.
   enableTracesWaterfall: true,
   otelUnifiedLogs: true,
+  // the per-service log pages, Logs Explorer and reports send ClickHouse SQL to the
+  // same logs.all.otel route instead of BigQuery SQL to Logflare
+  otelLegacyLogs: true,
+  otelReports: true,
   // served by routes/platform-log-settings.ts; users still opt in under Feature previews
   enableLogVolumeControls: true,
   // served by routes/platform-replication.ts

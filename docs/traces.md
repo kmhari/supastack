@@ -43,14 +43,35 @@ drops its database and both logins.
 1. In Studio open **Feature previews** and turn on **Request traces**.
 2. Open **Logs**, pick an API Gateway row, open the **Trace** tab.
 
-Flags served to Studio: `enableTracesWaterfall: true`, `otelUnifiedLogs: true`
-(`apps/api/src/routes/studio-flags.ts`).
+Flags served to Studio: `enableTracesWaterfall: true`, `otelUnifiedLogs: true`,
+`otelLegacyLogs: true`, `otelReports: true` (`apps/api/src/routes/studio-flags.ts`).
+The last two point the per-service log pages, the Logs Explorer and the
+Observability reports at this store instead of Logflare.
+
+## Gateway log fields
+
+Studio's reports read these `log_attributes` of an `edge_logs` row:
+
+| Field                             | From                                                                      |
+| --------------------------------- | ------------------------------------------------------------------------- |
+| `identifier`                      | The project ref, taken from the container name. Written on every source.  |
+| `request.path`, `request.search`  | The request line, split at the first `?`.                                 |
+| `request.headers.content_length`  | Kong `$http_content_length`. Absent when the request has no body.         |
+| `response.headers.content_length` | Kong `$body_bytes_sent`.                                                  |
+| `response.origin_time`            | Kong `$upstream_response_time` in ms. Absent when Kong answers by itself. |
+
+The sizes and the origin time are extra fields at the end of Kong's access log
+(`KONG_NGINX_HTTP_LOG_FORMAT`), parsed by `kong_logs` in `volumes/logs/vector.yml`.
 
 ## Limits
 
 - **Projects created before this feature are not changed.** Their stack is a frozen
   copy of the old template: no spans, and their Logs page answers
   "Logs are not available for this project yet" (HTTP 503).
+- **Projects created before the gateway log fields are not changed either.** Their
+  API, Storage and PostgREST reports stay empty, because those reports filter on
+  `identifier`.
+- The Edge Functions report reads a `function_edge_logs` source that no project writes.
 - Only Kong and GoTrue send spans. PostgREST, Storage, Realtime and Edge Functions
   appear in a trace only as the gateway's own spans.
 - Every request is traced (`KONG_TRACING_SAMPLING_RATE: "1.0"`) with all of Kong's

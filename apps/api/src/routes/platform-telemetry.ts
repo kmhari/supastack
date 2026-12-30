@@ -30,10 +30,13 @@ const isoDate = z
   .datetime({ offset: true })
   .transform((v) => new Date(v));
 
+// Studio's log pages send an open end as `iso_timestamp_end=`: empty means "not set"
+const optionalIsoDate = z.preprocess((v) => (v === '' ? undefined : v), isoDate.optional());
+
 const LogsQuery = z.object({
   sql: z.string().trim().min(1).max(100_000),
-  iso_timestamp_start: isoDate.optional(),
-  iso_timestamp_end: isoDate.optional(),
+  iso_timestamp_start: optionalIsoDate,
+  iso_timestamp_end: optionalIsoDate,
 });
 
 const SPANS_SQL = `SELECT span_id, parent_span_id, service_name, span_name, span_kind, status_code,
