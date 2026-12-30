@@ -35,7 +35,6 @@ export const SERVICE_IMAGE_REPO: Record<string, string> = {
   meta: 'supabase/postgres-meta',
   functions: 'supabase/edge-runtime',
   kong: 'kong/kong',
-  analytics: 'supabase/logflare',
   imgproxy: 'ghcr.io/imgproxy/imgproxy',
 };
 
@@ -54,7 +53,6 @@ export const FALLBACK_TAGS: Record<string, string> = {
   meta: 'v1.1.1',
   functions: 'v1.82.0',
   kong: '3.9.5',
-  analytics: '1.56.0',
   imgproxy: 'v4.0.25',
 };
 

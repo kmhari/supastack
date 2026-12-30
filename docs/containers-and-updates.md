@@ -175,9 +175,11 @@ Template: `infra/supabase-template/docker-compose.yml`. At provision, `writeInst
 | `imgproxy`  | `ghcr.io/imgproxy/imgproxy:v4.0.25` |
 | `meta`      | `supabase/postgres-meta:v1.1.1`     |
 | `functions` | `supabase/edge-runtime:v1.82.0`     |
-| `analytics` | `supabase/logflare:1.56.0`          |
 | `db`        | `supabase/postgres:15.8.1.085`      |
 | `vector`    | `timberio/vector:0.62.0-alpine`     |
+
+There is no `analytics` (Logflare) service: `vector` writes logs to the control
+plane's ClickHouse ([traces.md](traces.md)).
 
 ### How versions actually work (important)
 
@@ -231,7 +233,7 @@ directory-derived default project name and can clobber an unrelated stack on the
   `volumes/realtime/docker-entrypoint.sh` (it sets the Erlang cookie) and run as user `nobody`.
   Moving an existing instance by hand (a) needs that file, the `entrypoint`, `command` and
   `volumes` lines from the template, not only the tag.
-- **Realtime, Storage and Logflare add database migrations that cannot be rolled back.** Back up
+- **Realtime and Storage add database migrations that cannot be rolled back.** Back up
   the instance before moving it to the pins above; going back to the older image afterwards is
   not supported upstream.
 - Keep the **control-plane GoTrue and the template GoTrue in sync** unless intentionally diverging.

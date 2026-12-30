@@ -1774,17 +1774,9 @@ export const platformMiscRoutes: FastifyPluginAsync = async (app) => {
     const svcStatus =
       inst.status === 'running' ? 'ACTIVE_HEALTHY' : toStudioProjectStatus(inst.status);
     return reply.send(
-      [
-        'kong',
-        'auth',
-        'rest',
-        'storage',
-        'realtime',
-        'meta',
-        'functions',
-        'analytics',
-        'imgproxy',
-      ].map((name) => ({ name, status: svcStatus })),
+      ['kong', 'auth', 'rest', 'storage', 'realtime', 'meta', 'functions', 'imgproxy'].map(
+        (name) => ({ name, status: svcStatus }),
+      ),
     );
   });
 

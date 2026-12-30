@@ -117,16 +117,17 @@ beforeEach(() => {
 });
 
 describe('GET /platform/projects/:ref/services', () => {
-  it('running project → 200 with 9-element services array, each having name + ACTIVE_HEALTHY status', async () => {
+  it('running project → 200 with 8-element services array, each having name + ACTIVE_HEALTHY status', async () => {
     h.dbRows = [{ ref: REF, status: 'running' }];
     const app = await buildApp();
     const res = await app.inject({ method: 'GET', url: `/platform/projects/${REF}/services` });
     expect(res.statusCode).toBe(200);
     const body = res.json() as Array<{ name: string; status: string }>;
     expect(Array.isArray(body)).toBe(true);
-    expect(body).toHaveLength(9);
-    // Projects run no Studio container, so none is reported.
+    expect(body).toHaveLength(8);
+    // Projects run no Studio and no analytics container, so neither is reported.
     expect(body.map((s) => s.name)).not.toContain('studio');
+    expect(body.map((s) => s.name)).not.toContain('analytics');
     expect(body.every((s) => typeof s.name === 'string')).toBe(true);
     expect(body.every((s) => s.status === 'ACTIVE_HEALTHY')).toBe(true);
     await app.close();

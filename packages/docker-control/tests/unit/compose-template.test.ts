@@ -67,6 +67,7 @@ const inputs = (overrides: Partial<ComposeTemplateInputs> = {}): ComposeTemplate
     minioRootPassword: 'MINIO0123456789',
   },
   config: { enableSignup: true, jwtExpirySec: 3600 },
+  telemetry: { endpoint: 'http://store:8123', database: 'p_x', user: 'p_x_w', password: 'pw' },
   templateDir,
   outDir: '/tmp/unused-by-renderInstanceEnv',
   ...overrides,

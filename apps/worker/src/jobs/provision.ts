@@ -84,12 +84,12 @@ export async function handleProvision(payload: { ref: string }): Promise<void> {
     const outDir = path.join(INSTANCES_DIR, ref);
     log.info({ outDir }, 'rendering compose stack');
 
-    // Logs and trace spans for Studio's Logs page. A store that is down must not
-    // block a new project: it then runs without the sinks, as before.
-    const telemetry = await ensureTelemetryStore(ref).catch((err: Error) => {
-      log.warn({ err: err.message }, 'telemetry store not ready; project gets no traces');
-      return null;
-    });
+    // The project's only log store. Without it vector has no sink and does not
+    // start, so a store that is off or down fails the provision here.
+    const telemetry = await ensureTelemetryStore(ref);
+    if (!telemetry) {
+      throw new Error('telemetry store is not configured: set CLICKHOUSE_PASSWORD (install.sh)');
+    }
 
     // 3. Render + validate compose stack
     await writeInstanceStack({
@@ -124,7 +124,7 @@ export async function handleProvision(payload: { ref: string }): Promise<void> {
           : undefined,
       templateDir: TEMPLATE_DIR,
       outDir,
-      telemetry: telemetry ?? undefined,
+      telemetry,
     });
 
     // 4. Compose up
