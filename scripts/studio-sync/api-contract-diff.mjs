@@ -432,7 +432,7 @@ function analyse(surface) {
 // and — as information — fields upstream does not declare.
 //
 // Proxied calls are probed too: we forward them unchanged, so the service behind
-// the proxy (storage-api, pg-meta, GoTrue, Logflare) decides the shape, and
+// the proxy (storage-api, pg-meta, GoTrue) decides the shape, and
 // nothing else compares what it returns with what Studio is typed against.
 //
 // Output never carries a response VALUE: bodies hold API keys and user data.

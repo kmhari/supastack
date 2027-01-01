@@ -77,7 +77,8 @@ The sizes and the origin time are extra fields at the end of Kong's access log
 
 - **Projects created before this feature are not changed.** Their stack is a frozen
   copy of the old template: no spans, and their Logs page answers
-  "Logs are not available for this project yet" (HTTP 503).
+  "Logs are not available for this project yet" (HTTP 503). They also keep their
+  `analytics` (Logflare) container, which nothing reads any more.
 - **Projects created before the gateway log fields are not changed either.** Their
   API, Storage and PostgREST reports stay empty, because those reports filter on
   `identifier`.

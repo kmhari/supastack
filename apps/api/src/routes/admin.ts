@@ -94,7 +94,6 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
       'realtime',
       'meta',
       'functions',
-      'analytics',
       'imgproxy',
     ];
     return reply.send({

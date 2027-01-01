@@ -137,6 +137,8 @@ describe('GET /admin/projects/:ref (health derivation — field-mismatch regress
     // so every service object MUST carry a boolean `healthy`.
     expect(body.services.length).toBeGreaterThan(0);
     expect(body.services.every((s: { healthy: boolean }) => s.healthy === true)).toBe(true);
+    // projects run no analytics container, so none is listed
+    expect(body.services.map((s: { name: string }) => s.name)).not.toContain('analytics');
     expect(body.database.status).toBe('ACTIVE_HEALTHY');
   });
 
